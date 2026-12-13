@@ -1,29 +1,100 @@
-/* A narrow browser window has room for one working pane. The title bar
-   stays available to switch back to the review or open the Git drawer. */
+/* Responsive layout, mobile slide-over sidebar drawer, and theme preview cards. */
+
 @media (max-width: 700px) {
-  .desk, .desk.swap { grid-template-columns: minmax(0, 1fr); --rail-c: 0px; }
-  .desk #tree-panel, .desk.swap #tree-panel, .desk .review, .desk.swap .review { grid-area: 1 / 1; }
-  .desk:not(.no-tree) .review, .desk .git-rail { display: none; }
-  .desk #git-panel { width: calc(100% - 16px); }
-  .desk.git-open .review { visibility: hidden; }
-  .titlebar { grid-template-columns: minmax(0, 1fr) auto; }
-  .titlebar .tb-right { grid-column: 2; }
-  .titlebar .crumbs { gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .titlebar .repo { min-width: 72px; }
-  .titlebar .branch { min-width: 64px; }
-  .titlebar .branch::before, .titlebar #search-open kbd { display: none; }
-  .titlebar #branch-copy { flex: none; }
+  .desk, .desk.swap { grid-template-columns: minmax(0, 1fr); --rail-c: 0px; --tree-c: 0px; }
+  .desk .review, .desk.swap .review { grid-area: 1 / 1; }
+  .desk .git-rail { display: none; }
+
+  /* Sidebar becomes a slide-over drawer over the review pane. */
+  .desk #tree-panel, .desk.swap #tree-panel {
+    position: absolute;
+    grid-area: auto;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: min(312px, 86vw);
+    z-index: 12;
+    border-right: 1px solid var(--border-2);
+    border-left: 0;
+    box-shadow: var(--shadow);
+    visibility: visible;
+    opacity: 1;
+    transform: translateX(0);
+    transition: transform var(--dur-mid) var(--ease-out), opacity var(--dur-mid) var(--ease-out);
+  }
+  .desk.swap #tree-panel {
+    left: auto;
+    right: 0;
+    border-right: 0;
+    border-left: 1px solid var(--border-2);
+  }
+  .desk.no-tree #tree-panel {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast);
+  }
+  .desk.swap.no-tree #tree-panel {
+    transform: translateX(100%);
+  }
+
+  .drawer-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+    background: color-mix(in oklch, var(--bg) 56%, transparent);
+    backdrop-filter: blur(2px);
+    animation: veil var(--dur-fast) var(--ease-out) both;
+  }
+
+  .desk #git-panel { width: calc(100% - var(--sp-4)); left: var(--sp-2); right: var(--sp-2); }
+
+  /* Single compact top bar on narrow screens: repo on left, mode switch in center, actions + overflow on right. */
+  .titlebar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--sp-2);
+    padding: 0 var(--sp-2);
+  }
+  .titlebar .crumbs { gap: var(--sp-1); overflow: hidden; }
+  .titlebar .repo { min-width: 0; max-width: 108px; padding: 0 var(--sp-1); }
+  .titlebar .sep { display: none; }
+  .titlebar .branch, .titlebar #branch-copy, .titlebar .track, .titlebar .net { display: none; }
+  .titlebar .tb-end { justify-content: flex-end; }
   .titlebar .trace { display: none; }
-  .desk .toolbar { overflow-x: auto; scrollbar-width: thin; }
-  .desk .bar-group { flex: 1 0 auto; }
-  .desk .toolbar .seg { flex: none; }
+  .titlebar #search-open { display: none; }
+  .titlebar .tb-group { border: 0; margin: 0; gap: var(--sp-0); }
+  .titlebar .tb-group .btn + .btn { border-left: 0; }
+  .titlebar .tb-group .btn { border-radius: var(--r-md); }
+  .titlebar .mode-switch button { padding: 0 var(--sp-2); }
+
+  /* Mobile review toolbar: scope on the left, filter toggle + view options on the right. */
+  .desk .toolbar { overflow-x: visible; height: auto; min-height: 40px; padding: var(--sp-1) var(--sp-2); }
+  .desk #diff-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+  .desk #diff-summary { display: none; }
+  .desk .diff-filter-toggle { display: inline-flex; margin-left: auto; }
+  .desk .diff-tools { display: none; order: 10; width: 100%; padding: var(--sp-1) 0; border-top: 1px solid var(--border); gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+  .desk .toolbar.tools-open .diff-tools { display: flex; }
+  .desk .diff-tools #diff-filter { flex: 1 1 160px; width: auto; min-width: 0; }
+  .desk .diff-tools #view-seg, .desk .diff-tools .layout-switch { flex: none; }
+  .desk #range-inputs:not([hidden]) { order: 9; width: 100%; padding-block: var(--sp-1); }
+}
+
+@media (max-width: 440px) {
+  .titlebar .logo { width: 20px; height: 20px; }
+  .titlebar .logo svg { width: 20px; height: 20px; }
+  .titlebar .repo { max-width: 82px; }
+  .titlebar .mode-switch { gap: var(--sp-0); }
+  .titlebar .mode-switch button { padding: 0 6px; }
+  .titlebar #git-toggle { display: none; }
 }
 
 /* Match the virtual spacers and the commit graph's SVG view box. */
 #tree { --tree-row: 28px; }
 #tree .tnode { height: var(--tree-row); }
 @media (pointer: coarse), (max-width: 520px) {
-  #tree { --tree-row: 36px; }
+  #tree { --tree-row: 40px; }
 }
 .lrow .graph { height: 100%; }
 .swatch i:nth-child(1) { background: var(--surface); }
@@ -32,32 +103,43 @@
 .swatch i:nth-child(4) { background: var(--add); }
 .swatch i:nth-child(5) { background: var(--del); }
 
-/* Keep scope and mode on the first row and filtering within reach below. */
+/* Desktop/tablet review toolbar: keep everything on one compact row, collapsing filter behind icon when narrow. */
 .diff-tools { display: contents; }
-@container review (max-width: 740px) {
+.diff-filter-toggle { display: none; }
+
+@container review (max-width: 680px) {
   .desk .toolbar:has(#diff-bar:not([hidden])) {
     height: auto;
-    flex-wrap: wrap;
-    gap: 2px 8px;
-    padding-block: 4px;
+    min-height: 40px;
+    padding-block: var(--sp-1);
   }
-  .desk #diff-bar { display: contents; }
-  .desk #scope-seg, .desk #scope-chip { margin-left: auto; }
-  .desk .diff-tools { display: flex; width: 100%; gap: 5px; align-items: center; overflow-x: auto; }
-  .desk .diff-tools > * { flex: none; }
-  .desk #diff-filter { flex: 1; width: auto; min-width: 80px; }
-  .desk #diff-reset { padding-inline: 6px; }
-  .desk #range-inputs:not([hidden]) { width: 100%; padding-block: 4px; }
+  .desk #diff-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+  .desk #diff-summary { display: none; }
+  .desk .diff-filter-toggle { display: inline-flex; margin-left: auto; }
+  .desk .diff-tools { display: none; order: 10; width: 100%; padding-top: var(--sp-1); border-top: 1px solid var(--border); gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+  .desk .toolbar.tools-open .diff-tools { display: flex; }
+  .desk #diff-filter { flex: 1 1 160px; width: auto; min-width: 0; }
+  .desk #diff-reset { padding-inline: var(--sp-2); }
+  .desk #range-inputs:not([hidden]) { order: 9; width: 100%; padding-block: var(--sp-1); }
+}
+
+/* Log filters wrap instead of scrolling sideways when the review pane is narrow. */
+@container review (max-width: 680px) {
+  .desk .toolbar:has(#log-bar:not([hidden])) { height: auto; min-height: 40px; padding-block: var(--sp-1); overflow-x: visible; }
+  .desk #log-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+  .desk #log-bar .log-q { flex: 1 1 100%; max-width: none; }
+  .desk #log-bar .log-f { flex: 1 1 96px; width: auto; }
+  .desk #log-bar .summary { margin-left: auto; }
 }
 
 /* Preview the actual code colors without applying the theme to the workspace. */
-.set-theme { height: auto; padding: 5px; display: grid; gap: 5px; }
-.set-theme span:last-child { padding: 0 4px 2px; }
+.set-theme { height: auto; padding: var(--sp-1); display: grid; gap: var(--sp-1); }
+.set-theme span:last-child { padding: 0 var(--sp-1) 2px; }
 .theme-sample {
-  display: flex; align-items: center; gap: 5px; padding: 6px 8px;
-  background: var(--canvas); color: var(--fg); font: 11px var(--mono);
+  display: flex; align-items: center; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2);
+  background: var(--canvas); color: var(--fg); font: var(--fs-1) var(--mono);
   white-space: nowrap; overflow: hidden; border-radius: var(--r-sm);
 }
-.theme-sample i { font-style: normal; padding: 0 3px; color: var(--del); background: var(--del-soft); }
+.theme-sample i { font-style: normal; padding: 0 3px; border-radius: var(--r-xs); color: var(--del); background: var(--del-soft); }
 .theme-sample i + i { color: var(--add); background: var(--add-soft); }
-.theme-sample b { color: var(--accent); }
+.theme-sample b { color: var(--accent); font-weight: 500; }

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.0 (2026-12-13)
+
+- **A calmer workspace.**
+  - One title bar holds the repository, branch, Review / Editor / Log, the change trace and ⌘K. The diff summary appears once.
+  - echo ink and echo paper are near-monochrome with a muted blue accent for focus and the current item. The commit button is plain light-on-dark (dark-on-light in echo paper) instead of amber.
+  - Every surface shares one spacing, radius and control-height scale. Text uses three sizes (13, 14 and 16 px) and never goes below 13 px.
+  - Counts and positions in the chrome use proportional figures; monospace is kept for code, paths and line numbers.
+- **Quieter diffs.** Added and deleted lines get soft tints, with lighter word highlights and gutters. Hunk headers name the lines they cover without repeating counts. Hunk actions appear on hover, on keyboard focus and on the current hunk, and are always visible on touch screens.
+- **Command palette.**
+  - Results are grouped into Recent, Changed and Files, or Commands after `>`.
+  - A footer names the action Enter will run, with its shortcuts.
+  - The palette fades in and out, except with reduced motion.
+- **Loading and errors.** Lists and diffs show skeleton rows while loading. Errors appear as inline messages instead of raw text. An empty repository no longer reports "Could not refresh files".
+- **Small screens and touch.** At 390 px the title bar fits on one row, the sidebar slides over the diff, and Log filters wrap. Touch screens get 40 px targets.
+- **Copy fixes.** "1 unstaged change stays out of this commit" and "1 commit" in the Log summary are now correctly singular.
+- **Fix:** reopening the palette right after choosing a file no longer sends typed keys to the closing palette.
+
 ## 0.12.0 (2026-12-13)
 
 - **Review stays in place.** Click a changed file hidden by the review filters to reveal it. Clear active filters in one step. Double-clicking a changed file reliably opens the editor. Live redraws remember your position within the file and retain line picks only when the comparison and hunk still match.

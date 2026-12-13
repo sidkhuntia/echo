@@ -26,16 +26,23 @@
     <button id="fetch" class="btn quiet sm net" title="Fetch all remotes (git fetch --all --prune)" hidden data-folded><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Fetch <span id="fetched" class="faint"></span></button>
     <button id="sync" class="btn quiet sm net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 4 4.5M3 9.5a5 5 0 0 0 9 2"/><path d="M4 1.8v2.9h2.9M12 14.2v-2.9H9.1"/></svg><span id="sync-label">Sync</span></button><button id="sync-more" class="btn quiet icon xs net" title="Fetch, pull and push" aria-haspopup="menu" aria-label="Sync options" hidden><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
   </div>
-  <div id="trace" class="trace" aria-label="Change trace: every changed file and its hunks"></div>
-  <div class="tb-right">
-    <button id="search-open" class="btn quiet sm search" title="Go to file (⌘K)"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><kbd>⌘K</kbd></button>
-    <a id="remote-open" class="btn quiet icon" href="#" target="_blank" rel="noopener noreferrer" title="Open the remote repository in a new tab" aria-label="Open remote repository" hidden><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>
-    <span class="tb-group"><button id="tree-toggle" class="btn quiet icon" title="Toggle sidebar (⌘B)"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
-    <button id="git-toggle" class="btn quiet icon" title="Git panel: history and tools (⌘J)" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg><em id="tb-staged" class="badge" hidden></em></button></span>
-    <button id="more-open" class="btn quiet icon" title="Theme, settings, shortcuts, switch repository" aria-haspopup="menu" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
-    <button id="theme-open" class="btn quiet icon" hidden title="Theme"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg></button>
-    <button id="settings-open" class="btn quiet icon" hidden title="Settings (⌘,)" aria-label="Settings"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
-    <button id="help-open" class="btn quiet icon" hidden title="Shortcuts (?)">?</button>
+  <div class="seg mode-switch" role="tablist" aria-label="Workspace mode">
+    <button data-mode="diff" class="on" role="tab">Review</button>
+    <button data-mode="file" role="tab" title="Edit files (⌘D toggles Review and Editor)">Editor</button>
+    <button data-mode="log" role="tab" title="Commit graph of every branch">Log</button>
+  </div>
+  <div class="tb-end">
+    <div id="trace" class="trace" aria-label="Change trace: every changed file and its hunks"></div>
+    <div class="tb-right">
+      <button id="search-open" class="btn quiet sm search" title="Go to file (⌘K)"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><kbd>⌘K</kbd></button>
+      <a id="remote-open" class="btn quiet icon" href="#" target="_blank" rel="noopener noreferrer" title="Open the remote repository in a new tab" aria-label="Open remote repository" hidden><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>
+      <span class="tb-group"><button id="tree-toggle" class="btn quiet icon" title="Toggle sidebar (⌘B)"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
+      <button id="git-toggle" class="btn quiet icon" title="Git panel: history and tools (⌘J)" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg><em id="tb-staged" class="badge" hidden></em></button></span>
+      <button id="more-open" class="btn quiet icon" title="Theme, settings, shortcuts, switch repository" aria-haspopup="menu" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
+      <button id="theme-open" class="btn quiet icon" hidden title="Theme"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg></button>
+      <button id="settings-open" class="btn quiet icon" hidden title="Settings (⌘,)" aria-label="Settings"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
+      <button id="help-open" class="btn quiet icon" hidden title="Shortcuts (?)">?</button>
+    </div>
   </div>
   <div id="repo-pop" class="pop repo-pop" hidden>
     <input id="repo-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Search open repositories" placeholder="Search open repositories" autocomplete="off" spellcheck="false">
@@ -58,6 +65,7 @@
 <nav id="wsbar" class="wsbar" aria-label="Repositories in this workspace" hidden></nav>
 
 <main class="desk">
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="tree-panel" class="pane sidebar">
     <div id="grip-tree" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
     <div class="pane-head">
@@ -120,12 +128,6 @@
 
   <section class="pane review">
     <div class="toolbar">
-      <div class="seg mode-switch" role="tablist">
-        <button data-mode="diff" class="on" role="tab">Review</button>
-        <button data-mode="file" role="tab" title="Edit files (⌘D toggles Review and Editor)">Editor</button>
-        <button data-mode="log" role="tab" title="Commit graph of every branch">Log</button>
-      </div>
-      <div class="vr"></div>
       <div id="diff-bar" class="bar-group">
         <div id="scope-seg" class="seg scope-seg" role="tablist" aria-label="What to compare">
           <button data-scope="head" role="tab" title="Every change since HEAD, staged or not">All</button>
@@ -157,16 +159,17 @@
           <button id="diff-collapse" class="btn quiet sm" title="Collapse or expand every file" hidden>Collapse all</button>
           <div id="file-nav" class="seg" hidden><button id="file-prev" title="Previous file (p)" aria-label="Previous file"><svg class="i" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button id="file-next" title="Next file (n)" aria-label="Next file"><svg class="i" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
           <div id="view-seg" class="seg" role="tablist" title="Review by hunk, or one whole file at a time">
-            <button data-view="hunks" class="on" role="tab" aria-selected="true"title="Every changed file as hunks, with hunk actions">Hunks</button>
-            <button data-view="file" role="tab" aria-selected="false"title="One changed file at a time, whole file, no hunks">Files</button>
+            <button data-view="hunks" class="on" role="tab" aria-selected="true" title="Every changed file as hunks, with hunk actions">Hunks</button>
+            <button data-view="file" role="tab" aria-selected="false" title="One changed file at a time, whole file, no hunks">Files</button>
           </div>
           <div class="seg layout-switch" role="tablist" title="Diff layout">
             <button data-layout="unified" class="on" role="tab" title="Stacked: old and new lines in one column" aria-label="Stacked layout"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg></button>
             <button data-layout="split" role="tab" title="Split: old version left, new version right" aria-label="Split layout"><svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/></svg></button>
           </div>
-          <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
           <label class="toggle" hidden><input id="ignore-ws" type="checkbox"><span class="sw"></span>Hide whitespace</label>
         </div>
+        <button id="diff-filter-toggle" class="btn quiet icon diff-filter-toggle" title="Filter files or text" aria-label="Filter files or text" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
+        <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
       </div>
       <div id="log-bar" class="bar-group" hidden>
         <input id="log-q" class="field log-q" placeholder="Search messages or paste a hash" autocomplete="off" spellcheck="false">
@@ -337,9 +340,20 @@
 </div>
 
 <div id="palette" class="modal" hidden>
-  <div class="palette-card">
-    <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true" aria-autocomplete="list" aria-label="Go to file or run a command" placeholder="Go to file…" autocomplete="off" spellcheck="false">
+  <div class="palette-card" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-head">
+      <svg class="i palette-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+      <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true" aria-autocomplete="list" aria-label="Go to file or run a command" placeholder="Go to file…" autocomplete="off" spellcheck="false">
+    </div>
     <div id="palette-list" class="palette-list" role="listbox"></div>
+    <div id="palette-foot" class="palette-foot">
+      <span id="palette-action" class="palette-action">Open file</span>
+      <span class="palette-hints">
+        <span><kbd>↵</kbd> <span id="palette-primary-hint">Open</span></span>
+        <span id="palette-alt-hint"><kbd>⌘↵</kbd> <span>View diff</span></span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+      </span>
+    </div>
   </div>
 </div>
 

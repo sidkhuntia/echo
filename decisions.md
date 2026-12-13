@@ -753,3 +753,19 @@ Local branches reachable from `HEAD` (`for-each-ref --merged HEAD`) get `merged:
 - **Accepted:** guide language server setup with explicit status, install instructions and a recheck. Installation remains a deliberate user action outside the app. No automatic package downloads or additional service.
 - **Accepted:** use a shared release toolchain version in `.go-version` for CI and GoReleaser. The minimum version for building from source remains in `go.mod`.
 - **Accepted:** below 981 px pinned Git floats without changing the saved preference. At 700 px and below the sidebar and review share one pane. Ink and Paper use a 6% chrome tint, with a separate metadata token in every theme. Theme samples use the same CSS tokens as the work area.
+
+## 27. Visual system revamp (2026-12-13)
+
+- **Corrected decision:** echo ink and echo paper drop the Ember amber accent (sections 10 and 13). Chrome is near-monochrome.
+  - The primary action is an inverted neutral, set through `--primary`.
+  - The accent is a muted blue (`#6e9cd2` ink, `#36679e` paper), used for focus rings, the current item and links.
+  - The amber app mark stays as the brand.
+  - The other 31 themes keep their own palettes and render through the same components.
+- **Accepted:** one token layer at the top of `style.css` sets type (`--fs-1/2/3` = 13/14/16 px), 4 px spacing (`--sp-*`), radii (`--r-*`), control heights (`--h-*`), one elevation and motion durations. No font size outside the three tokens except the code size (`--ed-fs`). Nothing under 13 px.
+- **Accepted:** Geist with tabular figures for numbers in the chrome; Geist Mono only for code, paths, line numbers and hashes.
+- **Accepted:** one title bar replaces the stacked toolbars, and the diff summary appears once in the review toolbar. The change trace stays in the title bar but is quieter: the current file is a tint, not a filled box.
+- **Accepted:** diff rows are a 9% tint of add/delete, gutters 6%, word highlights 22%. Hunk headers drop the repeated +/− size. Hunk actions show on hover, `:focus-within` and the current hunk, and always under `(hover: none)`.
+- **Accepted:** the clean-tree state drops the "Watching for changes" pulse, since a decorative live dot says nothing the app does not already do. It offers one action: push when ahead, otherwise the log.
+- **Accepted:** loading shows skeleton rows, and errors show an inline message (`.inline-err`), in place of blank panes and raw text.
+- **Accepted:** the palette groups results (Recent, Changed, Files; Commands after `>`), and its footer names the Enter action. It fades in and out over 160 ms, and a palette that is fading out is inert and counts as closed, so ⌘K reopens it and typed keys never land in it.
+- **Default:** sidebar rows are 28 px, and the sidebar is 248 px at 820 px and below. Under `(pointer: coarse)` the title bar is 52 px and interactive targets are at least 40 px.

@@ -206,7 +206,7 @@ async function refreshAll() {
 }
 
 const readTree = latestRead(async () => {
-  const nodes = await api('/api/tree')
+  const nodes = (await api('/api/tree')) || []
   const children = new Map()
   for (const dir of state.ignKids.keys()) {
     try { children.set(dir, await api('/api/tree?dir=' + encodeURIComponent(dir))) } catch { children.set(dir, null) }
@@ -370,6 +370,10 @@ const iconBtn = (act, icon, title) => `<button class="btn quiet icon xs" data-ac
 // The group a row belongs to decides which scope shows its diff: staged rows the index, the rest the working tree.
 const secScope = sec => sec === 'staged' ? 'staged' : 'worktree'
 
+const skelRows = (widths = [72, 54, 84, 62, 48]) => `<div class="skel-list" aria-busy="true">${widths.map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div>`
+const skelDiffHTML = () => `<div class="skel-diff" aria-busy="true"><div class="skel-file"><div class="skel-head"><div class="skel-row" style="width:180px"></div></div><div class="skel-code">${[64, 82, 48, 76, 58, 70].map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div></div></div>`
+const errCardHTML = (title, body) => `<div class="inline-err" role="alert"><b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}</div>`
+
 function renderQueue() {
   const q = $('#queue')
   const all = [...state.changes.values()]
@@ -379,11 +383,11 @@ function renderQueue() {
     return
   }
   if (!all.length && state.status?.error) {
-    q.innerHTML = `<div class="empty"><b>Can’t read changes</b>${esc(state.status.error)}</div>`
+    q.innerHTML = errCardHTML('Can’t read changes', state.status.error)
     return
   }
   if (!all.length) {
-    q.innerHTML = `<div class="empty"><b>No changes</b>The working tree matches HEAD.</div>`
+    q.innerHTML = `<div class="empty"><b>No changes</b>The working tree matches HEAD.<div class="empty-act"><button class="btn sm quiet" data-qempty="files">Browse files</button></div></div>`
     return
   }
   const filter = $('#file-filter').value.toLowerCase()
@@ -721,6 +725,7 @@ async function fetchDiff(signal) {
   if (state.status && !state.status.git) return diffMessage('No repository here', 'Open files from the sidebar to read or edit them.')
   if (state.config.renames !== false) params.set('renames', '1')
   state.diffParams = params
+  if (!$('#diff .dfile')) $('#diff').innerHTML = skelDiffHTML()
   try {
     const data = await api('/api/diff?' + params, { signal })
     if (seq !== state.diffSeq) return
@@ -733,21 +738,34 @@ async function fetchDiff(signal) {
     state.diffFiles = filterFiles(state.diffAll)
     renderDiff(anchor)
   } catch (e) {
-    if (seq === state.diffSeq) diffMessage('Can’t diff that', e.message)
+    if (seq === state.diffSeq) diffError('Can’t diff that', e.message)
   }
 }
 
-// A clean tree is the screen you see most while an agent works, so it says where the branch stands and
-// that echo is watching, instead of only saying nothing changed.
+// A clean tree gets a calm centered state with branch context and one clear action.
 function cleanHTML() {
   const last = state.hist.commits[0], t = state.status?.tracking
   const tracked = !!(t && t.upstream && !t.gone)
   const line = (k, v) => `<div class="quiet-row"><span>${k}</span><b>${v}</b></div>`
-  return `<div class="quiet-card"><div class="quiet-watch"><span class="live"></span>Watching for changes</div>`
+  const act = tracked && t.ahead
+    ? `<button class="btn sm quiet-act" data-empty="sync">${t.behind ? 'Pull and push' : `Push ${plural(t.ahead, 'commit')}`}</button>`
+    : `<button class="btn sm quiet-act" data-empty="log">View commit log</button>`
+  return `<div class="quiet-card">`
     + (last ? line('Last commit', `<span class="mono">${esc(last.short)}</span> ${esc(last.subject)} <span class="faint">${ago(last.time)}</span>`) : '')
     + (tracked ? line('Branch', t.ahead || t.behind ? `${t.behind ? `<span class="in">↓${t.behind}</span> ` : ''}${t.ahead ? `<span class="out">↑${t.ahead}</span> ` : ''}vs ${esc(t.upstream)}` : `up to date with ${esc(t.upstream)}`) : '')
-    + (tracked && t.ahead ? `<button class="btn sm" data-empty="sync">${t.behind ? 'Pull and push' : `Push ${plural(t.ahead, 'commit')}`}</button>` : '')
-    + `</div>`
+    + act + `</div>`
+}
+
+function diffError(title, body) {
+  state.diffFiles = []
+  R.review.sel = null
+  state.diffAll = []
+  state.current = -1
+  state.hunk = -1
+  $('#diff-summary').textContent = ''
+  renderTrace()
+  renderPos()
+  $('#diff').innerHTML = `<div class="diff-empty">${errCardHTML(title, body)}</div>`
 }
 
 function diffMessage(title, body, extra = '', keepAll = false) {
@@ -995,15 +1013,14 @@ function renderTrace() {
   if (box.hidden) { box.innerHTML = ''; return }
   box.classList.toggle('idle', !files.length)
   if (!files.length) { box.innerHTML = ''; return }
-  const added = files.reduce((s, f) => s + f.added, 0), deleted = files.reduce((s, f) => s + f.deleted, 0)
   const done = files.map(fullyStaged), fade = done.some(d => !d)
   const segs = files.map((f, i) => {
     const n = f.hunks.length
-    const ticks = f.hunks.map((h, hi) => `<i data-h="${hi}" style="left:${((hi + .5) / n * 100).toFixed(2)}%" title="${esc(`${basename(f.path)} · hunk ${hi + 1} of ${n}${h.context ? ` · ${hunkLabel(h.context)}` : ''} · +${h.add} −${h.del}`)}"><span class="a" style="height:${tickH(h.add, 14)}px"></span><span class="d" style="height:${tickH(h.del, 6)}px"></span></i>`).join('')
+    const ticks = f.hunks.map((h, hi) => `<i data-h="${hi}" style="left:${((hi + .5) / n * 100).toFixed(2)}%" title="${esc(`${basename(f.path)} · hunk ${hi + 1} of ${n}${h.context ? ` · ${hunkLabel(h.context)}` : ''} · +${h.add} −${h.del}`)}"><span class="a" style="height:${tickH(h.add, 8)}px"></span><span class="d" style="height:${tickH(h.del, 4)}px"></span></i>`).join('')
     return `<button class="tseg${fade && done[i] ? ' done' : ''}" data-i="${i}" style="flex-grow:${Math.sqrt(f.added + f.deleted + 1).toFixed(2)}" title="${esc(f.path)}  +${f.added} −${f.deleted}"><span class="tks">${ticks}</span><span class="tl">${esc(basename(f.path))}</span></button>`
   }).join('')
   const staged = scope() === 'head' ? done.filter(Boolean).length : -1
-  box.innerHTML = `<span class="t-sum">${plural(files.length, 'file')} <span class="add">+${added}</span> <span class="del">−${deleted}</span></span><div class="t-strip">${segs}</div>${staged >= 0 ? `<span class="t-staged" title="Files with nothing left unstaged"><b>${staged}</b>/${files.length} staged</span>` : ''}`
+  box.innerHTML = `<div class="t-strip">${segs}</div>${staged >= 0 ? `<span class="t-staged" title="Files with nothing left unstaged"><b>${staged}</b>/${files.length} staged</span>` : ''}`
   markTrace()
 }
 
@@ -1084,9 +1101,9 @@ function fileHTML(f, i) {
   // Discard sits alone at the far left, away from Stage, and is an icon that only turns red on hover.
   const acts = [
     R.notable() ? '<button class="btn quiet sm" data-act="note" title="Add a note for the agent on this whole file">Note</button>' : '',
-    `<button class="btn quiet icon xs" data-act="more" aria-haspopup="menu" aria-label="More actions" title="Open, history, more context, discard"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>`,
     canUnstage ? `<button class="btn quiet sm" data-act="unstage" title="Unstage (u)">${ICON.minus}Unstage</button>` : '',
-    canStage ? `<button class="btn sm do-stage" data-act="stage" title="Stage and go to the next file (s)">${ICON.plus}Stage</button>` : '',
+    canStage ? `<button class="btn quiet sm do-stage" data-act="stage" title="Stage and go to the next file (s)">${ICON.plus}Stage</button>` : '',
+    `<button class="btn quiet icon xs" data-act="more" aria-haspopup="menu" aria-label="More actions" title="Open, history, more context, discard"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>`,
   ].join('')
   const fnotes = !folded && f.path ? R.fileNotesHTML(f) : ''
   const conflictNote = c && conflicted(c) ? `<div class="dnote cf-note">Conflicted — resolve in the <button class="btn sm quiet" data-act="open">Editor</button> with Accept current / incoming / both, or take a whole side from Changes. Staging marks it resolved.</div>` : ''
@@ -1102,7 +1119,7 @@ function fileHTML(f, i) {
   const unsaved = state.tabs.some(t => t.path === f.path && t.content !== t.saved)
   const why = folded && !state.folded.has(f.path) ? (GENERATED.test(f.path) ? 'generated' : f.lines > 1500 ? 'large' : '') : ''
   const chips = `${f.renamedFrom ? `<span class="note" title="Renamed from ${esc(f.renamedFrom)}">· renamed from ${esc(basename(f.renamedFrom))}</span>` : ''}${f.mode ? `<span class="note" title="${esc(f.mode.from)} → ${esc(f.mode.to)}">· mode ${esc((f.mode.from || '').slice(-3))}→${esc((f.mode.to || '').slice(-3))}</span>` : ''}`
-  const stat = chips + (f.binary ? '' : `${f.added ? `<span class="add">+${f.added}</span>` : ''}${f.deleted ? `<span class="del">−${f.deleted}</span>` : ''}${blocksHTML(f)}`)
+  const stat = chips + (f.binary ? '' : `${f.added ? `<span class="add">+${f.added}</span>` : ''}${f.deleted ? `<span class="del">−${f.deleted}</span>` : ''}`)
   return `<section class="dfile ${folded ? 'folded' : ''}" data-i="${i}">
     <header class="dfile-head"><span class="fold">▶</span>${badge(letter, kind)}<span class="dpath" title="${esc(f.path)}">${fullPath(f.path)}</span><span class="dstat">${stat}${why ? `<span class="note">· ${why}</span>` : ''}${unsaved ? '<span class="note unsaved" title="The diff shows the file on disk; save with ⌘S in the editor">· unsaved edits</span>' : ''}</span><span class="spacer"></span><span class="dacts">${acts}</span></header>
     <div class="dbody"${lazy ? ` data-lazy style="min-height:${f.lines * 20 + f.hunks.length * 44}px"` : ''}>${conflictNote}${fnotes}${body}</div>
@@ -1161,9 +1178,8 @@ function hunkHTML(h, hi, path, total, f) {
   const label = hunkLabel(h.context)
   const nums = h.lines.filter(l => l.n != null), olds = h.lines.filter(l => l.o != null)
   const span = (a, b, word) => a === b ? `${word} ${a}` : `${word}s ${a}–${b}`
-  const where = nums.length ? span(nums[0].n, nums.at(-1).n, 'line') : olds.length ? span(olds[0].o, olds.at(-1).o, 'old line') : ''
-  const size = `${h.add ? `<span class="add">+${h.add}</span>` : ''}${h.del ? `<span class="del">−${h.del}</span>` : ''}`
-  return `<div class="hunk ${split ? 'split' : ''}" data-h="${hi}"><div class="hunk-head" title="${esc(`${h.range} ${h.context}`.trim())}"><span class="hpill"><b>${hi + 1}/${total}</b>${label ? `<span class="hctx">${esc(label)}</span>` : ''}</span>${f ? R.hunkActsHTML(f, h, hi) : ''}<span class="hmeta">${size}<span>${where}</span></span></div>${split ? splitRows(h, f, hi) : stackedRows(h, f, hi)}</div>`
+  const where = nums.length ? span(nums[0].n, nums.at(-1).n, 'line') : olds.length ? span(olds[0].o, olds.at(-1).o, 'old line') : h.range
+  return `<div class="hunk ${split ? 'split' : ''}" data-h="${hi}"><div class="hunk-head" title="${esc(`${h.range} ${h.context}`.trim())}"><span class="hpill"><span class="hrange">${esc(where)}</span>${label ? `<span class="hctx">${esc(label)}</span>` : ''}</span>${f ? R.hunkActsHTML(f, h, hi) : ''}</div>${split ? splitRows(h, f, hi) : stackedRows(h, f, hi)}</div>`
 }
 
 // The speech bubble in a line-number cell: it appears when the pointer is over the number, and stays
@@ -2296,8 +2312,8 @@ function renderCommit() {
   if (state.amending && state.amendHash && state.amendHash !== state.status?.head) { state.amending = false; state.amendHash = null }
   const t = changeTally(), all = !!state.config.commitAll
   const ns = t.staged.length, nu = t.unstaged.length
-  const bit = (cls, n, word) => n ? `<span class="${cls}"><i></i>${n} ${word}</span>` : ''
-  $('#commit-tally').innerHTML = bit('s', ns, 'staged') + bit('u', nu, 'unstaged') || 'Clean'
+  const bits = [ns ? `${ns} staged` : '', nu ? `${nu} unstaged` : ''].filter(Boolean)
+  $('#commit-tally').textContent = bits.join(' · ') || 'Clean'
   // The button names exactly what it will commit. With something staged that is the staged files; with
   // nothing staged it either takes everything (Commit stages everything) or waits for a file to be staged.
   const takeAll = all && !ns
@@ -2311,7 +2327,7 @@ function renderCommit() {
   const words = state.amending ? `The staged changes${ns ? '' : ' (none yet)'} are added to the last commit with the message below, like git commit --amend.`
     : takeAll && nu ? `Nothing is staged, so this commits all ${plural(nu, 'change')}, after you confirm.`
     : !takeAll && !ns ? (nu ? 'Nothing staged yet. Stage files in Changes, or press s in the review.' : '')
-    : nu ? `${plural(nu, 'unstaged change')} stay out of this commit.` : ''
+    : nu ? `${plural(nu, 'unstaged change')} ${nu === 1 ? 'stays' : 'stay'} out of this commit.` : ''
   hint.hidden = !words
   hint.textContent = words
   $('#revert-bar').hidden = true
@@ -2694,7 +2710,10 @@ function renderRepoPop() {
     html += row(r, i)
   })
   $('#repo-list').innerHTML = html
-    || `<div class="bp-more faint">${repos.length ? 'No open repository matches.' : repoState === 'loading' ? 'Looking for open repositories…' : repoState === 'ok' ? 'No open repositories.' : 'Could not list repositories: ' + esc(repoState)}</div>`
+    || (repos.length ? '<div class="bp-more faint">No open repository matches.</div>'
+      : repoState === 'loading' ? skelRows([64, 48, 74])
+      : repoState === 'ok' ? '<div class="bp-more faint">No open repositories.</div>'
+      : errCardHTML('Could not list repositories', repoState))
   if (list.length) $('#repo-filter').setAttribute('aria-activedescendant', 'rp-opt-' + repoSel)
   else $('#repo-filter').removeAttribute('aria-activedescendant')
   $('#repo-list .sel')?.scrollIntoView({ block: 'nearest' })
@@ -2817,6 +2836,7 @@ async function loadLog(append = false) {
   const seq = ++L.seq
   L.loading = true
   renderCompareBar()
+  if (!append && !L.commits.length) $('#log-rows').innerHTML = skelRows([78, 62, 86, 54, 72, 66])
   try {
     if (L.compare) {
       // Two lists, each laid out on its own: what b has that a lacks, then the reverse.
@@ -2843,13 +2863,13 @@ async function loadLog(append = false) {
   } catch (e) {
     // A failed next page keeps the commits already shown; only a first page has nothing to keep.
     if (seq === L.seq && append) { L.more = false; renderLog(); setStatus('Could not load more commits: ' + e.message, 'err') }
-    else if (seq === L.seq) $('#log-rows').innerHTML = `<div class="empty"><b>Can’t load the log</b><span>${esc(e.message)}</span></div>`
+    else if (seq === L.seq) $('#log-rows').innerHTML = `<div class="diff-empty">${errCardHTML('Can’t load the log', e.message)}</div>`
   } finally { if (seq === L.seq) L.loading = false }
 }
 
 function renderLog() {
   const L = state.log, w = graphWidth(L.rows), view = $('#log-rows')
-  $('#log-summary').textContent = L.commits.length ? `${L.commits.length}${L.more ? '+' : ''} commits` : ''
+  $('#log-summary').textContent = L.commits.length ? `${L.commits.length}${L.more ? '+' : ''} ${L.commits.length === 1 && !L.more ? 'commit' : 'commits'}` : ''
   if (!L.commits.length && !L.groups) {
     view.innerHTML = '<div class="empty"><b>No commits match</b><span>Clear a filter to see more history.</span></div>'
     $('#log-detail').innerHTML = ''
@@ -2946,6 +2966,7 @@ async function loadHistory() {
   if (state.status && !state.status.git) return
   clearTimeout(H.retry)
   const seq = ++H.seq
+  if (!H.commits.length) $('#history').innerHTML = skelRows([74, 58, 82, 64])
   try {
     const data = await api('/api/history?ref=HEAD&limit=100')
     if (seq !== H.seq) return
@@ -2979,7 +3000,7 @@ function renderHistory() {
       <div class="c-main"><div class="c-subject">${refChips(c.refs)}<span class="c-text">${esc(c.subject)}</span></div>
       <div class="c-meta">${pushMark(c)}<b>${esc(c.short)}</b><span class="c-author">${esc(c.author)}</span><span class="c-time" title="${esc(new Date(c.time * 1000).toLocaleString())}">${ago(c.time)}</span></div></div>
     </div>${c.hash === state.expanded ? `<div class="c-detail"><span class="c-graph" style="width:${w}px">${railSVG(rows[i].after, w)}</span><div class="c-dbody">${historyDetailHTML(c.hash)}</div></div>` : ''}`).join('')
-    || `<div class="list-row muted"><span>${state.hist.error ? `Couldn’t load history (${esc(state.hist.error)}). Retrying…` : 'No commits yet'}</span></div>`
+    || (state.hist.error ? errCardHTML('Couldn’t load history', `${state.hist.error} — retrying…`) : '<div class="list-row muted"><span>No commits yet</span></div>')
   renderHistoryCurrent()
   if (state.expanded && commits.some(c => c.hash === state.expanded)) loadDetail(state.expanded)
 }
@@ -3342,16 +3363,22 @@ function highlightHits(s, hits) {
 }
 
 // The control that had focus when the palette opened; closing the palette gives focus back to it.
-let paletteReturn = null
+let paletteReturn = null, paletteCloseTimer = 0
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 async function openPalette(initial = '') {
-  const opening = $('#palette').hidden, back = document.activeElement
+  clearTimeout(paletteCloseTimer)
+  const el = $('#palette')
+  // Reopening mid-fade counts as opening: the fade had already handed focus back.
+  const opening = el.hidden || el.classList.contains('closing'), back = document.activeElement
+  el.classList.remove('closing')
+  el.inert = false
   if (opening) paletteReturn = back
-  $('#palette').hidden = false
+  el.hidden = false
   $('#palette-input').value = initial
   renderPalette()
   $('#palette-input').focus()
   // Open at once so keys typed meanwhile land in the palette; repaint when a stale tree arrives.
-  if (state.treeStale) ensureTree().then(() => { if (!$('#palette').hidden) renderPalette(state.palette.items[state.palette.sel]?.p) })
+  if (state.treeStale) ensureTree().then(() => { if (!el.hidden) renderPalette(state.palette.items[state.palette.sel]?.p) })
 }
 
 function renderPalette(keepPath) {
@@ -3359,7 +3386,11 @@ function renderPalette(keepPath) {
   $('#palette-input').placeholder = raw.startsWith('>') ? 'Run a command…' : 'Go to file…  (type > for commands)'
   if (raw.startsWith('>')) {
     const q = raw.slice(1).trim().toLowerCase().replace(/\s+/g, '')
-    const items = commands().map(c => { if (!q) return { cmd: c, hits: [], score: 0 }; const m = fuzzy(q, c.title); return m && { cmd: c, hits: m.hits, score: m.score } }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 60)
+    const items = commands()
+      .map(c => { if (!q) return { cmd: c, hits: [], score: 0, sec: c.group }; const m = fuzzy(q, c.title); return m && { cmd: c, hits: m.hits, score: m.score, sec: 'Commands' } })
+      .filter(Boolean)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 60)
     state.palette = { items, sel: 0 }
     return paintPalette()
   }
@@ -3373,12 +3404,48 @@ function renderPalette(keepPath) {
   const paths = state.paths
   let items
   if (!q) {
-    // Nothing typed: the files you were just in come first.
-    const recent = state.recent.filter(p => paths.includes(p)), rest = paths.filter(p => !recent.includes(p))
-    items = [...recent.map(p => ({ p, hits: [], recent: true })), ...rest.slice(0, 60).map(p => ({ p, hits: [] }))].slice(0, 60)
-  } else items = paths.map(p => { const m = fuzzy(q, p); return m && { p, hits: m.hits, score: m.score + (state.changes.has(p) ? 2 : 0) + (state.recent.includes(p) ? 1.5 : 0) } }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 60)
+    // Grouped sections: Recent, Changed files, then Files.
+    const recent = state.recent.filter(p => paths.includes(p))
+    const recentSet = new Set(recent)
+    const changed = paths.filter(p => !recentSet.has(p) && state.changes.has(p))
+    const rest = paths.filter(p => !recentSet.has(p) && !state.changes.has(p))
+    items = [
+      ...recent.map(p => ({ p, hits: [], recent: true, sec: 'Recent' })),
+      ...changed.map(p => ({ p, hits: [], sec: 'Changed' })),
+      ...rest.slice(0, 60).map(p => ({ p, hits: [], sec: 'Files' })),
+    ].slice(0, 60)
+  } else {
+    items = paths
+      .map(p => { const m = fuzzy(q, p); return m && { p, hits: m.hits, score: m.score + (state.changes.has(p) ? 2 : 0) + (state.recent.includes(p) ? 1.5 : 0), sec: 'Files' } })
+      .filter(Boolean)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 60)
+  }
   state.palette = { items, sel: keepPath ? Math.max(0, items.findIndex(it => it.p === keepPath)) : 0 }
   paintPalette()
+}
+
+function syncPaletteFoot() {
+  const it = state.palette.items[state.palette.sel]
+  const act = $('#palette-action'), pri = $('#palette-primary-hint'), alt = $('#palette-alt-hint')
+  if (!act || !pri || !alt) return
+  if (!it) {
+    act.textContent = 'No match'
+    pri.textContent = 'Open'
+    alt.hidden = true
+    return
+  }
+  if (it.cmd) {
+    act.textContent = it.cmd.title
+    pri.textContent = 'Run'
+    alt.hidden = true
+  } else {
+    const changed = state.changes.has(it.p)
+    act.textContent = `Open ${basename(it.p)}`
+    pri.textContent = 'Open'
+    alt.hidden = false
+    alt.querySelector('span').textContent = changed ? 'View diff' : 'Open to side'
+  }
 }
 
 function movePalette(delta) {
@@ -3386,43 +3453,71 @@ function movePalette(delta) {
   const next = Math.max(0, Math.min(p.items.length - 1, p.sel + delta))
   if (next === p.sel) return
   const old = $('#pitem-' + p.sel), row = $('#pitem-' + next)
-  old.classList.remove('sel')
-  old.setAttribute('aria-selected', 'false')
+  old?.classList.remove('sel')
+  old?.setAttribute('aria-selected', 'false')
   p.sel = next
-  row.classList.add('sel')
-  row.setAttribute('aria-selected', 'true')
-  $('#palette-input').setAttribute('aria-activedescendant', row.id)
-  row.scrollIntoView({ block: 'nearest' })
+  row?.classList.add('sel')
+  row?.setAttribute('aria-selected', 'true')
+  if (row) $('#palette-input').setAttribute('aria-activedescendant', row.id)
+  row?.scrollIntoView({ block: 'nearest' })
+  syncPaletteFoot()
 }
 
 function paintPalette() {
   const { items, sel } = state.palette
-  $('#palette-list').innerHTML = items.map((it, i) => {
-    if (it.cmd) return `<div class="pitem cmd ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${highlightHits(it.cmd.title, it.hits)}</span><i>${esc(it.cmd.group)}</i>${it.cmd.kbd ? `<kbd>${esc(it.cmd.kbd)}</kbd>` : ''}</div>`
+  let html = '', curSec = ''
+  items.forEach((it, i) => {
+    if (it.sec && it.sec !== curSec) {
+      curSec = it.sec
+      html += `<div class="pgroup" role="presentation">${esc(curSec)}</div>`
+    }
+    if (it.cmd) {
+      html += `<div class="pitem cmd ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${highlightHits(it.cmd.title, it.hits)}</span><i>${it.sec === it.cmd.group ? '' : esc(it.cmd.group)}</i>${it.cmd.kbd ? `<kbd>${esc(it.cmd.kbd)}</kbd>` : ''}</div>`
+      return
+    }
     const c = state.changes.get(it.p)
     const cut = it.p.lastIndexOf('/') + 1
     const name = highlightHits(it.p.slice(cut), it.hits.filter(h => h >= cut).map(h => h - cut))
     const dir = highlightHits(it.p.slice(0, cut), it.hits.filter(h => h < cut))
-    return `<div class="pitem ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${name}</span><i>${dir}</i>${it.recent ? '<em class="recent-tag">recent</em>' : ''}${c ? codeTag(c) : ''}</div>`
-  }).join('') || '<div class="empty">No match.</div>'
+    html += `<div class="pitem ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${name}</span><i>${dir}</i>${it.recent ? '<em class="recent-tag">Recent</em>' : ''}${c ? codeTag(c) : ''}</div>`
+  })
+  $('#palette-list').innerHTML = html || '<div class="empty">No match.</div>'
   if (items.length) $('#palette-input').setAttribute('aria-activedescendant', 'pitem-' + sel)
   else $('#palette-input').removeAttribute('aria-activedescendant')
   $('#palette-list .sel')?.scrollIntoView({ block: 'nearest' })
+  syncPaletteFoot()
 }
 
 function closePalette() {
-  if ($('#palette').hidden) return
-  $('#palette').hidden = true
+  const el = $('#palette')
+  if (el.hidden || el.classList.contains('closing')) return
   const back = paletteReturn
   paletteReturn = null
+  const finish = () => {
+    el.classList.remove('closing')
+    el.inert = false
+    el.hidden = true
+    if (back?.isConnected) back.focus({ preventScroll: true })
+  }
+  if (reducedMotion.matches) return finish()
+  // A fading palette is already closed: inert keeps keys typed during the fade out of its input.
+  el.classList.add('closing')
+  el.inert = true
   if (back?.isConnected) back.focus({ preventScroll: true })
+  clearTimeout(paletteCloseTimer)
+  paletteCloseTimer = setTimeout(finish, 160)
 }
 
-function choosePalette(i) {
+function choosePalette(i, alt = false) {
   const it = state.palette.items[i]
   if (!it) return
   closePalette()
   if (it.cmd) return void setTimeout(() => it.cmd.run(), 0)
+  if (alt) {
+    if (state.changes.has(it.p)) goTo(it.p)
+    else FO.openSide(it.p)
+    return
+  }
   if (state.tree.some(f => f.path === it.p)) openFile(it.p)
   else goTo(it.p)
 }
@@ -3593,6 +3688,7 @@ function markRail() {
 
 // ---------- wiring ----------
 $('#queue').addEventListener('click', e => {
+  if (e.target.closest('[data-qempty="files"]')) return setRail('files')
   const bar = e.target.closest('[data-pick]')?.dataset.pick
   if (bar) {
     const paths = pickedIn(pickedSec())
@@ -3756,7 +3852,10 @@ function fileMenu(i, anchor) {
     live && { label: sc === 'worktree' ? 'Discard unstaged changes' : 'Discard all changes to this file', danger: true, run: () => discard([f.path], sc === 'worktree') },
   ].filter(Boolean), r.right - 220, r.bottom + 4)
 }
-$('#diff').addEventListener('click', e => { if (e.target.closest('[data-empty="sync"]')) $('#sync').click() })
+$('#diff').addEventListener('click', e => {
+  if (e.target.closest('[data-empty="sync"]')) $('#sync').click()
+  else if (e.target.closest('[data-empty="log"]')) setMode('log')
+})
 $('#diff').addEventListener('dblclick', e => {
   const cell = e.target.closest('.tx[data-n]')
   const f = cell && state.diffFiles[+cell.closest('.dfile').dataset.i]
@@ -3829,11 +3928,17 @@ document.querySelectorAll('details[data-fold]').forEach(d => {
 $('#search-open').onclick = () => openPalette()
 $('#search-contents').onclick = () => { const q = $('#file-filter').value.trim(); setRail('search'); if (q) { $('#search-input').value = q; scheduleSearch(0) } $('#search-input').focus() }
 
-// The "⋯" menu holds what is used rarely, so the title bar can stay quiet.
+// The "⋯" menu holds secondary controls and mobile overflow actions, keeping the top bar quiet.
 $('#more-open').onclick = e => {
   e.stopPropagation()
   const r = e.currentTarget.getBoundingClientRect()
   popMenu([
+    ...(compact.matches ? [
+      { label: 'Branches…', run: () => toggleBranchPop(true) },
+      { label: 'Git panel', kbd: '⌘J', run: () => toggleGit() },
+      { label: 'Go to file…', kbd: '⌘K', run: () => openPalette() },
+      { sep: true },
+    ] : []),
     { label: 'Choose theme…', run: () => $('#theme-open').click() },
     { label: 'Settings', kbd: '⌘,', run: () => $('#settings-open').click() },
     { label: 'Keyboard shortcuts', kbd: '?', run: () => $('#help-open').click() },
@@ -3858,12 +3963,17 @@ $('#sync-more').onclick = e => {
   ], r.left, r.bottom + 6)
 }
 
-// View options: what used to be loose switches in the review toolbar.
+// View options: layout, view mode, whitespace, wrapping, word marks, and file filters.
 $('#view-open').onclick = e => {
   e.stopPropagation()
   const r = e.currentTarget.getBoundingClientRect(), on = v => (v ? '✓  ' : '    ')
   const cfg = (k, label) => ({ label: on(state.config[k] !== false) + label, run: () => { const was = state.config[k]; state.config[k] = was === false; post('/api/config', { [k]: state.config[k] }).catch(e => { state.config[k] = was; setStatus(e.message, 'err'); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() }); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() } })
   popMenu([
+    { label: on(!state.fileView) + 'Hunks view', run: () => setFileView(false) },
+    { label: on(state.fileView) + 'Whole file view', run: () => setFileView(true) },
+    { label: on(state.config.diffMode !== 'split') + 'Stacked diff', run: () => setDiffMode('unified') },
+    { label: on(state.config.diffMode === 'split') + 'Split diff', run: () => setDiffMode('split') },
+    { sep: true },
     { label: on($('#ignore-ws').checked) + 'Hide whitespace changes', run: () => { $('#ignore-ws').checked = !$('#ignore-ws').checked; loadDiff() } },
     { label: on(state.wrap) + 'Wrap long lines', run: () => { const b = $('#word-wrap'); b.checked = !b.checked; b.dispatchEvent(new Event('change')) } },
     cfg('wordDiff', 'Mark changed words'),
@@ -4250,10 +4360,15 @@ touchRows.addEventListener('change', () => paintTreeWindow(true))
 const compact = matchMedia('(max-width: 700px)')
 const floatGit = matchMedia('(max-width: 980px)')
 let desktopTreeHidden = false
+function syncDrawer() {
+  const bd = $('#drawer-backdrop')
+  if (bd) bd.hidden = !compact.matches || $('.desk').classList.contains('no-tree')
+}
 function fitPanes() {
   const desk = $('.desk')
   if (compact.matches) desktopTreeHidden = desk.classList.contains('no-tree')
   desk.classList.toggle('no-tree', compact.matches || desktopTreeHidden)
+  syncDrawer()
 }
 fitPanes()
 compact.addEventListener('change', fitPanes)
@@ -4261,11 +4376,14 @@ floatGit.addEventListener('change', () => applyLayout())
 const toggleTree = () => {
   if (compact.matches && gitOpen()) toggleGit(false)
   $('.desk').classList.toggle('no-tree')
+  syncDrawer()
 }
 function revealCanvas() {
   if (compact.matches) $('.desk').classList.add('no-tree')
+  syncDrawer()
 }
 
+$('#drawer-backdrop').onclick = revealCanvas
 $('#tree-toggle').onclick = toggleTree
 $('#git-toggle').onclick = () => toggleGit()
 $('#git-close').onclick = () => toggleGit(false)
@@ -4465,9 +4583,18 @@ let filterTimer
 function syncDiffFilter() {
   const status = $('#diff-status')
   const reset = $('#diff-reset')
-  reset.hidden = !$('#diff-filter').value && status.value === 'all'
+  const active = !!$('#diff-filter').value || status.value !== 'all'
+  reset.hidden = !active
   reset.textContent = status.value === 'all' ? 'Clear' : status.selectedOptions[0].textContent + ' ×'
+  $('#diff-filter-toggle')?.classList.toggle('active', active || $('.review .toolbar').classList.contains('tools-open'))
 }
+$('#diff-filter-toggle')?.addEventListener('click', () => {
+  const tb = $('.review .toolbar')
+  const open = tb.classList.toggle('tools-open')
+  $('#diff-filter-toggle').setAttribute('aria-expanded', String(open))
+  syncDiffFilter()
+  if (open) $('#diff-filter').focus()
+})
 function clearDiffFilter() {
   clearTimeout(filterTimer)
   $('#diff-filter').value = ''
@@ -4512,7 +4639,7 @@ $('#vim-mode').onchange = async () => {
 $('#palette').onclick = e => {
   if (e.target === $('#palette')) closePalette()
   const item = e.target.closest('.pitem')
-  if (item) choosePalette(+item.dataset.i)
+  if (item) choosePalette(+item.dataset.i, mod(e))
 }
 $('#palette-input').oninput = () => renderPalette()
 $('#palette-input').addEventListener('keydown', e => {
@@ -4520,7 +4647,7 @@ $('#palette-input').addEventListener('keydown', e => {
   const p = state.palette
   if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); movePalette(1) }
   else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); movePalette(-1) }
-  else if (e.key === 'Enter') { e.preventDefault(); choosePalette(p.sel) }
+  else if (e.key === 'Enter') { e.preventDefault(); choosePalette(p.sel, mod(e)) }
   else if (e.key === 'Escape') { e.preventDefault(); closePalette() }
   // ⌘P and ⌘K are the palette's own shortcuts: keep them from reaching the browser (Print) and close it.
   else if (mod(e) && !e.altKey && !e.shiftKey && ['k', 'p'].includes(e.key.toLowerCase())) { e.preventDefault(); closePalette() }
@@ -4543,7 +4670,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#pull-menu').hidden) { e.preventDefault(); G.togglePullMenu(false); $('#pull-more').focus(); return }
   if (e.key === 'Escape' && !$('#push-menu').hidden) { e.preventDefault(); togglePushMenu(false); $('#push-more').focus(); return }
   if (e.key === 'Escape' && !$('#commit-menu').hidden) { e.preventDefault(); toggleCommitMenu(false); $('#commit-more').focus(); return }
-  if (!$('#palette').hidden) return
+  if (!$('#palette').hidden && !$('#palette').classList.contains('closing')) return
   // The expanded diagram owns the keyboard: Esc closes it, nothing else reaches the page behind.
   if (!$('#diagram').hidden) { if (e.key === 'Escape') { e.preventDefault(); closeDiagram() } return }
   if (!$('#settings').hidden && !mod(e) && e.key !== 'Escape') return
@@ -4580,7 +4707,8 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' && e.target.closest?.('#ref-menu, #branch-pop')) return
   if (e.key === 'Escape' && (!$('#ref-menu').hidden || !$('#branch-pop').hidden)) { e.preventDefault(); if (!$('#ref-menu').hidden) closeRefMenu(); else { toggleBranchPop(false); $('#branch').focus() } return }
   if (e.key === 'Escape' && !$('#settings').hidden) { e.preventDefault(); $('#settings').hidden = true; if (typing(e)) e.target.blur(); return }
-  if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && e.target.closest('#tree-panel') && !typing(e)) {
+  if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && !typing(e)) {
+    e.preventDefault()
     revealCanvas()
     $('#tree-toggle').focus()
     return
@@ -4794,6 +4922,8 @@ async function restoreView(s) {
 // Status messages that arrive while booting wait, so they cannot render over a half-restored page.
 let booting = true, pendingStatus = null
 async function boot() {
+  $('#queue').innerHTML = skelRows()
+  $('#diff').innerHTML = skelDiffHTML()
   try {
     const [, status, remote] = await Promise.all([
       loadConfig(), api('/api/git/status'), api('/api/drafts').then(d => d.session, () => null),

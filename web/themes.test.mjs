@@ -75,14 +75,31 @@ test('--meta is never fainter than --muted, so the hierarchy runs fg, fg-2, meta
   }
 })
 
-test('Ink and Paper: accent, on-accent and the diff colours read as text', () => {
+test('Ink and Paper: accent, primary, brand, and the diff colours read as text', () => {
   for (const name of ['echo-ink', 'echo-paper']) {
     const t = parsed[name], s = surfaces(t)
-    assert.ok(contrast(t['on-accent'], t.accent) >= 4.5, `${name}: primary button text`)
+    assert.ok(contrast(t['on-accent'], t.accent) >= 4.5, `${name}: accent text`)
+    assert.ok(contrast(t['on-primary'], t.primary) >= 4.5, `${name}: primary button text`)
+    assert.ok(contrast(t['on-brand'], t.brand) >= 4.5, `${name}: brand mark contrast`)
     assert.ok(contrast(t.accent, s.canvas) >= 4.5, `${name}: accent on the canvas`)
     assert.ok(contrast(t.add, over(t.add, 0.12, s.canvas)) >= 4.5, `${name}: added text`)
     assert.ok(contrast(t.del, over(t.del, 0.12, s.canvas)) >= 4.5, `${name}: deleted text`)
     assert.ok(worst(t["fg-2"], s) >= 6, `${name}: --fg-2`)
+  }
+})
+
+test('type scale uses only --fs-1, --fs-2, --fs-3 and --ed-fs across all stylesheets', () => {
+  for (const name of ['./style.css', './compact.css', './lsp.css']) {
+    const css = readFileSync(new URL(name, import.meta.url), 'utf8')
+    const badSize = [...css.matchAll(/font-size:\s*([^;}\n]+)/g)]
+      .map(m => m[1].trim())
+      .filter(v => !/^var\(--fs-[123]\)$/.test(v) && !/^var\(--ed-fs/.test(v) && v !== 'inherit')
+    assert.deepEqual(badSize, [], `${name}: unexpected font-size values`)
+    const badShort = [...css.matchAll(/\bfont:\s*([^;}\n]+)/g)]
+      .map(m => m[1].trim())
+      .filter(v => v !== 'inherit' && /\b\d+(?:\.\d+)?(?:px|rem|em)\b/.test(v.replace(/var\(--ed-fs,\s*13px\)/g, '').replace(/\/(?:20px|18px|26px|1\.?\d*)\b/g, '')))
+    assert.deepEqual(badShort, [], `${name}: literal size in font shorthand`)
+    assert.doesNotMatch(css, /transition:\s*all/, `${name}: transition: all`)
   }
 })
 
