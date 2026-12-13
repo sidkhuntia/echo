@@ -42,7 +42,7 @@ export function graphSVG(r, h, w) {
     else p += seg(`M${laneX(j)} 0V${h}`, l.color)
   })
   r.out.forEach(j => { p += seg(j === r.col ? `M${cx} ${m}V${h}` : curve(cx, m, laneX(j), h), r.after[j].color) })
-  return `<svg class="graph" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${p}<circle cx="${cx}" cy="${m}" r="3.5" class="g${r.color % HUES}${r.merge ? ' m' : ''}"/></svg>`
+  return `<svg class="graph" preserveAspectRatio="none" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${p}<circle cx="${cx}" cy="${m}" r="3.5" class="g${r.color % HUES}${r.merge ? ' m' : ''}"/></svg>`
 }
 
 // railSVG carries the lanes below a row through a block of any height (the expanded History detail).

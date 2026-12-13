@@ -20,6 +20,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +35,10 @@ type lspServer struct {
 	ID    string
 	Cmd   []string
 	Langs map[string]string
+	// Title and Group are what Settings shows: the server's name, and the language it serves.
+	Title, Group string
+	// Check returns why an installed server cannot run on this machine, or "".
+	Check func() string
 	// Init is the server's initializationOptions; gopls, for one, sends no semantic tokens until asked.
 	Init any
 	// Env returns extra environment for the server process, such as a JAVA_HOME it can run on.
@@ -41,18 +48,19 @@ type lspServer struct {
 // lspServers is the catalog, in preference order: a file uses the first installed server that
 // handles its extension.
 var lspServers = []lspServer{
-	{ID: "gopls", Cmd: []string{"gopls"}, Langs: map[string]string{".go": "go"}, Init: map[string]any{"semanticTokens": true}},
-	{ID: "typescript", Cmd: []string{"typescript-language-server", "--stdio"}, Langs: map[string]string{
+	{ID: "gopls", Title: "gopls", Group: "Go", Cmd: []string{"gopls"}, Langs: map[string]string{".go": "go"}, Init: map[string]any{"semanticTokens": true}},
+	{ID: "typescript", Title: "typescript-language-server", Group: "TypeScript and JavaScript", Cmd: []string{"typescript-language-server", "--stdio"}, Langs: map[string]string{
 		".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescriptreact",
 		".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascriptreact"}},
-	{ID: "basedpyright", Cmd: []string{"basedpyright-langserver", "--stdio"}, Langs: map[string]string{".py": "python", ".pyi": "python"}},
-	{ID: "pyright", Cmd: []string{"pyright-langserver", "--stdio"}, Langs: map[string]string{".py": "python", ".pyi": "python"}},
-	{ID: "rust-analyzer", Cmd: []string{"rust-analyzer"}, Langs: map[string]string{".rs": "rust"}},
-	{ID: "clangd", Cmd: []string{"clangd"}, Langs: map[string]string{
+	{ID: "basedpyright", Title: "basedpyright", Group: "Python", Cmd: []string{"basedpyright-langserver", "--stdio"}, Langs: map[string]string{".py": "python", ".pyi": "python"}},
+	{ID: "pyright", Title: "pyright", Group: "Python", Cmd: []string{"pyright-langserver", "--stdio"}, Langs: map[string]string{".py": "python", ".pyi": "python"}},
+	{ID: "rust-analyzer", Title: "rust-analyzer", Group: "Rust", Cmd: []string{"rust-analyzer"}, Langs: map[string]string{".rs": "rust"}},
+	{ID: "clangd", Title: "clangd", Group: "C, C++ and Objective-C", Cmd: []string{"clangd"}, Langs: map[string]string{
 		".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".m": "objective-c", ".mm": "objective-cpp"}},
 	// jdtls (Eclipse JDT) needs Java 21 or newer whatever the project targets, and keeps its
 	// per-repository workspace in the user's cache, so nothing lands in the working tree.
-	{ID: "jdtls", Cmd: []string{"jdtls"}, Langs: map[string]string{".java": "java"}, Env: func() []string { return javaHomeEnv(21) }},
+	{ID: "jdtls", Title: "jdtls", Group: "Java", Cmd: []string{"jdtls"}, Langs: map[string]string{".java": "java"},
+		Env: func() []string { return javaHomeEnv(21) }, Check: func() string { return javaProblem(21) }},
 }
 
 const (
@@ -82,6 +90,8 @@ func searchPath() string {
 	home, _ := os.UserHomeDir()
 	dirs := filepath.SplitList(os.Getenv("PATH"))
 	extra := []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"}
+	// Homebrew keeps llvm (which holds clangd) out of its bin directory.
+	extra = append(extra, "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin")
 	if home != "" {
 		extra = append(extra, filepath.Join(home, "go", "bin"), filepath.Join(home, ".cargo", "bin"), filepath.Join(home, ".local", "bin"))
 	}
@@ -155,6 +165,19 @@ func javaHomeEnv(min int) []string {
 		}
 	}
 	return nil
+}
+
+// javaProblem says why jdtls cannot run when JAVA_HOME names a JDK older than min and no newer one
+// can be found, or "" when it can (also when JAVA_HOME is unset or unreadable: jdtls finds java itself).
+func javaProblem(min int) string {
+	home := os.Getenv("JAVA_HOME")
+	if home == "" {
+		return ""
+	}
+	if cur := javaMajor(home); cur == 0 || cur >= min || len(javaHomeEnv(min)) > 0 {
+		return ""
+	}
+	return fmt.Sprintf("JAVA_HOME points at Java %d, and jdtls needs Java %d or newer", javaMajor(home), min)
 }
 
 // javaMajor reads a JDK's major version from its release file (JAVA_VERSION="17.0.2"), or 0.
@@ -932,4 +955,276 @@ func (a *App) diskChanges(ctx context.Context, c *lspClient) {
 	if len(events) > 0 {
 		_ = c.notify("workspace/didChangeWatchedFiles", map[string]any{"changes": events})
 	}
+}
+
+// ---------- guided setup ----------
+// Settings → Languages shows, for every server in the catalog, whether it is installed, running or
+// failed, and how to install it. echo only describes the install: the commands are text for the user
+// to copy into their own terminal, and nothing here runs one. A recheck looks at PATH again and
+// starts the server once, so a fixed install shows as running instead of waiting for a file to ask.
+
+// LSPInstall is one way to install a server. Command is for the user's terminal; Needs is the tool it
+// runs, and Found says whether that tool is on the PATH echo searches.
+type LSPInstall struct {
+	Label   string `json:"label"`
+	Command string `json:"command,omitempty"`
+	Needs   string `json:"needs,omitempty"`
+	Found   bool   `json:"found"`
+	Note    string `json:"note,omitempty"`
+}
+
+// LSPServerInfo is one catalog server as Settings shows it. State is "missing" (not on the PATH),
+// "failed" (found but it cannot run, with Message saying why), "starting", "running" or "ready"
+// (installed and not started yet: it starts when a file of its language is asked about).
+type LSPServerInfo struct {
+	ID         string       `json:"id"`
+	Title      string       `json:"title"`
+	Group      string       `json:"group"`
+	Command    string       `json:"command"`
+	Extensions []string     `json:"extensions"`
+	State      string       `json:"state"`
+	Active     bool         `json:"active"`
+	Path       string       `json:"path,omitempty"`
+	Message    string       `json:"message,omitempty"`
+	Hint       string       `json:"hint,omitempty"`
+	Colors     bool         `json:"colors"`
+	Install    []LSPInstall `json:"install,omitempty"`
+}
+
+// LSPStatus is the whole setup picture: the servers, the platform the instructions are for, and the
+// folders echo searched, so a server installed somewhere unusual can be explained.
+type LSPStatus struct {
+	Platform string          `json:"platform"`
+	Searched []string        `json:"searched"`
+	Servers  []LSPServerInfo `json:"servers"`
+}
+
+// installOptions lists how to install a server on a platform, most direct first. Options that need
+// a tool of their own (brew, npm) are marked by Needs so the page can say when that tool is missing.
+func installOptions(id, goos string) []LSPInstall {
+	mac := goos == "darwin"
+	var out []LSPInstall
+	add := func(label, command, needs, note string) {
+		out = append(out, LSPInstall{Label: label, Command: command, Needs: needs, Note: note})
+	}
+	switch id {
+	case "gopls":
+		if mac {
+			add("Homebrew", "brew install gopls", "brew", "")
+		}
+		add("Go", "go install golang.org/x/tools/gopls@latest", "go", "Installs into ~/go/bin, which echo searches.")
+	case "typescript":
+		if mac {
+			add("Homebrew", "brew install typescript-language-server typescript", "brew", "")
+		}
+		add("npm", "npm install -g typescript-language-server typescript", "npm", "")
+	case "basedpyright":
+		if mac {
+			add("Homebrew", "brew install basedpyright", "brew", "")
+		}
+		add("uv", "uv tool install basedpyright", "uv", "Installs into ~/.local/bin, which echo searches.")
+		add("pipx", "pipx install basedpyright", "pipx", "Installs into ~/.local/bin, which echo searches.")
+		add("npm", "npm install -g basedpyright", "npm", "")
+	case "pyright":
+		if mac {
+			add("Homebrew", "brew install pyright", "brew", "")
+		}
+		add("npm", "npm install -g pyright", "npm", "")
+	case "rust-analyzer":
+		add("rustup", "rustup component add rust-analyzer", "rustup", "Adds it to the active toolchain; rustup's launcher in ~/.cargo/bin runs it.")
+		if mac {
+			add("Homebrew", "brew install rust-analyzer", "brew", "")
+		}
+	case "clangd":
+		if mac {
+			add("Homebrew", "brew install llvm", "brew", "clangd lands in Homebrew's llvm folder, which echo searches.")
+		} else {
+			add("apt", "sudo apt install clangd", "apt", "")
+			add("dnf", "sudo dnf install clang-tools-extra", "dnf", "")
+		}
+	case "jdtls":
+		if mac {
+			add("Homebrew", "brew install jdtls", "brew", "Brings a JDK that is new enough.")
+		} else {
+			add("Download", "", "", "Unpack the Eclipse JDT Language Server release and put its bin folder on your PATH.")
+		}
+	}
+	for i := range out {
+		_, out[i].Found = lookPath(out[i].Needs)
+		if out[i].Needs == "" {
+			out[i].Found = true
+		}
+	}
+	// Options whose tool is present come first; the order within each half stays as written.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Found && !out[j].Found })
+	return out
+}
+
+// failureHint turns the common ways an installed server fails into the next step.
+func failureHint(id, msg string) string {
+	low := strings.ToLower(msg)
+	switch {
+	case id == "rust-analyzer" && (strings.Contains(low, "unknown binary") || strings.Contains(low, "rustup")):
+		return "rustup's rust-analyzer launcher found no installed component. Add the component (and a toolchain, if you have none), then recheck."
+	case id == "jdtls" && strings.Contains(low, "java"):
+		return "jdtls needs Java 21 or newer. Install a newer JDK, then recheck."
+	case id == "typescript" && strings.Contains(low, "typescript"):
+		return "typescript-language-server needs the typescript package as well. Install it, then recheck."
+	case strings.Contains(low, "still starting or indexing"):
+		return "The server is busy indexing this repository. Recheck in a moment."
+	}
+	return ""
+}
+
+// run is what the manager knows of one server: "" when it was never started, otherwise "starting",
+// "failed" (with the reason) or "running" (and whether it offers semantic tokens). It never blocks.
+func (m *lspManager) run(id string) (state string, err error, tokens bool) {
+	m.mu.Lock()
+	e := m.entries[id]
+	m.mu.Unlock()
+	if e == nil {
+		return "", nil, false
+	}
+	select {
+	case <-e.done:
+	default:
+		return "starting", nil, false
+	}
+	if e.err != nil {
+		return "failed", e.err, false
+	}
+	select {
+	case <-e.c.dead:
+		return "failed", errors.New("the server exited unexpectedly"), false
+	default:
+	}
+	return "running", nil, e.c.tokens
+}
+
+// reset forgets a server's last start, successful or not, and stops it if it is running, so the next
+// request starts it fresh.
+func (m *lspManager) reset(ctx context.Context, id string) {
+	m.mu.Lock()
+	e := m.entries[id]
+	delete(m.entries, id)
+	m.mu.Unlock()
+	if e == nil {
+		return
+	}
+	select {
+	case <-e.done:
+		if e.c != nil {
+			e.c.shutdown()
+		}
+	case <-ctx.Done():
+		// Still starting: stop it when it comes up, since nothing refers to it any more.
+		go func() {
+			<-e.done
+			if e.c != nil {
+				e.c.shutdown()
+			}
+		}()
+	}
+}
+
+// recheck looks for a server again and, when it is there and can run, starts it so the outcome is known.
+func (m *lspManager) recheck(ctx context.Context, s lspServer) {
+	m.reset(ctx, s.ID)
+	if _, ok := lookPath(s.Cmd[0]); !ok || (s.Check != nil && s.Check() != "") {
+		return
+	}
+	_, _ = m.client(ctx, s)
+}
+
+// searchedDirs is the folders lookPath searches, without repeats and with the home folder as ~.
+func searchedDirs() []string {
+	home, _ := os.UserHomeDir()
+	seen := map[string]bool{}
+	var out []string
+	for _, d := range filepath.SplitList(searchPath()) {
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		if home != "" && (d == home || strings.HasPrefix(d, home+string(filepath.Separator))) {
+			d = "~" + strings.TrimPrefix(d, home)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// lspStatus describes every catalog server. It starts nothing.
+func (a *App) lspStatus() LSPStatus {
+	st := LSPStatus{Platform: runtime.GOOS, Searched: searchedDirs(), Servers: []LSPServerInfo{}}
+	for _, s := range lspServers {
+		exts := make([]string, 0, len(s.Langs))
+		for ext := range s.Langs {
+			exts = append(exts, ext)
+		}
+		sort.Strings(exts)
+		info := LSPServerInfo{ID: s.ID, Title: s.Title, Group: s.Group, Command: s.Cmd[0], Extensions: exts}
+		bin, installed := lookPath(s.Cmd[0])
+		if installed {
+			info.Path = bin
+			for _, ext := range exts {
+				if p, ok, _ := pickServer("x" + ext); ok && p.ID == s.ID {
+					info.Active = true
+				}
+			}
+		}
+		var problem string
+		if installed && s.Check != nil {
+			problem = s.Check()
+		}
+		switch run, err, tokens := a.lsp.run(s.ID); {
+		case !installed:
+			info.State = "missing"
+		case problem != "":
+			info.State, info.Message = "failed", problem
+		case run == "failed":
+			info.State, info.Message = "failed", err.Error()
+		case run == "running":
+			info.State, info.Colors = "running", tokens
+		case run == "starting":
+			info.State = "starting"
+		default:
+			info.State = "ready"
+		}
+		if info.State == "missing" || info.State == "failed" {
+			info.Hint = failureHint(s.ID, info.Message)
+			info.Install = installOptions(s.ID, runtime.GOOS)
+		}
+		st.Servers = append(st.Servers, info)
+	}
+	return st
+}
+
+// handleLSPServers is the setup page's one endpoint. GET reports every server and starts nothing.
+// POST {"id"} rechecks one server (looks for it again, restarts it, reports why it failed) and
+// answers with the same report.
+func (a *App) handleLSPServers(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPost:
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		i := slices.IndexFunc(lspServers, func(s lspServer) bool { return s.ID == req.ID })
+		if i < 0 {
+			http.Error(w, "unknown language server", http.StatusNotFound)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), lspStartTimeout+10*time.Second)
+		defer cancel()
+		a.lsp.recheck(ctx, lspServers[i])
+	default:
+		http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, a.lspStatus())
 }

@@ -1,6 +1,8 @@
 // Language servers in the editor (decisions §8): go-to-definition, and semantic coloring laid over
 // highlight.js. The server side is lsp.go; a file with no server installed keeps its hljs colors.
 // Positions are UTF-16, which is what a JavaScript string offset is, so they pass through unchanged.
+// The guided setup (Settings → Languages) lives at the end of this file: it shows which servers are
+// installed, running or failed and offers install commands to copy. echo never runs them.
 import { ctx } from './ctx.js'
 import { overlay } from './highlight.js'
 
@@ -44,7 +46,8 @@ export async function goToDefinition() {
   try { res = await ctx.post('/api/lsp/definition', { path: tab.path, content: text, line, character }) } catch (err) { return seq === lookupSeq ? ctx.setStatus(err.message, 'err') : undefined }
   // A newer lookup supersedes this one, so a slow first answer cannot move the caret after the second.
   if (tab !== ctx.activeTab() || seq !== lookupSeq) return
-  if (res.status === 'missing') return ctx.setStatus(`${res.message} is not installed, so there is no definition lookup for this language`, 'err')
+  if (res.status === 'missing') return setupStatus(`${res.message} is not installed, so there is no definition lookup for this language. Click for setup steps`)
+  if (res.status === 'error' && /did not start|exited/.test(res.message || '')) return setupStatus(`${res.message}. Click for help`)
   if (res.status !== 'ok') return ctx.setStatus(res.message || MESSAGES[res.status] || 'Definition lookup failed', res.status === 'error' ? 'err' : '')
   const locs = res.locations || []
   if (!locs.length) return ctx.setStatus('No definition found here')
@@ -184,6 +187,7 @@ function retry(tab, attempt) {
 
 // ---------- wiring ----------
 export function initLsp() {
+  mountSetup()
   const e = ed()
   e.addEventListener('input', () => refresh(DEBOUNCE))
   e.addEventListener('click', ev => { if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) goToDefinition() })
@@ -196,4 +200,229 @@ export function initLsp() {
   window.addEventListener('keydown', held)
   window.addEventListener('keyup', held)
   window.addEventListener('blur', () => e.classList.remove('cmd-held'))
+  // A status-line message that says "click for setup steps" is a link to Settings → Languages.
+  ctx.$('#status')?.addEventListener('click', ev => { if (ev.currentTarget.classList.contains('lsp-link')) openSetup() })
+}
+
+// ---------- guided setup ----------
+// Settings → Languages. The page lists every server echo can use, says whether each is installed,
+// running or failed, and for the ones that are not working shows install commands to copy. Nothing
+// here runs a command: the user pastes it into their own terminal and presses Recheck.
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ESC[c])
+
+// stateView says what to show for one server: a tone (ok, warn, err, busy, idle), a short label, and
+// a sentence. group is the server's language group, so an unneeded alternative reads as optional.
+export function stateView(srv, group = [srv]) {
+  const using = group.find(o => o !== srv && o.active)
+  switch (srv.state) {
+    case 'running': return { tone: 'ok', label: 'Running', detail: srv.colors ? 'Go to definition and semantic colors are on for this repository.' : 'Go to definition is on. This server offers no semantic colors.' }
+    case 'starting': return { tone: 'busy', label: 'Starting…', detail: 'Waiting for the server to answer. A large repository can take a while.' }
+    case 'ready': return { tone: 'ok', label: 'Available', detail: `Found at ${srv.path}. It starts the first time a file of this language needs it.` }
+    case 'failed': return { tone: 'err', label: "Can't start", detail: srv.message || 'The server did not start.' }
+    default:
+      if (using) return { tone: 'idle', label: 'Not installed', detail: `Optional: ${using.title} already serves this language.` }
+      return { tone: 'warn', label: 'Not installed', detail: `${srv.command} is not in a folder echo searches.` }
+  }
+}
+
+// The button a row offers for its state: recheck what is missing, retry what failed, restart or start the rest.
+const ACTION = { missing: 'Recheck', failed: 'Try again', running: 'Restart', ready: 'Start now', starting: 'Checking…' }
+
+// groupServers collects servers by language, keeping catalog order.
+export function groupServers(servers) {
+  const out = []
+  for (const s of servers) {
+    let g = out.find(o => o.group === s.group)
+    if (!g) out.push(g = { group: s.group, servers: [] })
+    g.servers.push(s)
+  }
+  return out
+}
+
+// groupFor names the language group a file belongs to, or ''.
+export function groupFor(servers, path) {
+  const i = path ? path.lastIndexOf('.') : -1
+  if (i < 0) return ''
+  const ext = path.slice(i).toLowerCase()
+  return servers.find(s => s.extensions.includes(ext))?.group || ''
+}
+
+// fileLine is the sentence about the file being edited: whether its language has a working server.
+export function fileLine(servers, path) {
+  const group = groupFor(servers, path)
+  if (!group) return ''
+  const mine = servers.filter(s => s.group === group)
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const live = mine.find(s => s.active && ['running', 'ready'].includes(s.state))
+  if (mine.some(s => s.active && s.state === 'starting')) return `Starting language support for ${name}…`
+  if (live) return `${name}: ${group} uses ${live.title}${live.state === 'running' ? '' : ', which starts when it is needed'}.`
+  if (mine.some(s => s.state === 'failed')) return `${name}: a ${group} server is installed but can't start. See below.`
+  return `${name}: no ${group} language server is installed, so basic highlighting is still in use.`
+}
+
+function optionHTML(o) {
+  const needs = o.needs && !o.found ? `${esc(o.needs)} was not found on your PATH. ` : ''
+  const note = needs + esc(o.note || '')
+  return `<li class="lsp-opt"><span class="lsp-optname">${esc(o.label)}</span>` +
+    (o.command ? `<code>${esc(o.command)}</code><button class="btn sm" data-lsp="copy" data-cmd="${esc(o.command)}" data-key="copy:${esc(o.command)}" aria-label="Copy command: ${esc(o.command)}">Copy</button>` : '') +
+    (note ? `<small>${note}</small>` : '') + '</li>'
+}
+
+// serverHTML is one server's row. open says whether its install steps start expanded.
+export function serverHTML(srv, group, { busy = false, open = false } = {}) {
+  const v = stateView(srv, group)
+  const exts = srv.extensions.join(' ')
+  const action = busy ? 'Checking…' : ACTION[srv.state] || 'Recheck'
+  const opts = srv.install?.length
+    ? `<details class="lsp-how" data-id="${esc(srv.id)}"${open ? ' open' : ''}><summary>How to install</summary>` +
+      `<p class="lsp-step">Copy a command, run it in your terminal, then press ${srv.state === 'failed' ? 'Try again' : 'Recheck'}.</p>` +
+      `<ul class="lsp-opts">${srv.install.map(optionHTML).join('')}</ul></details>`
+    : ''
+  return `<div class="lsp-srv" data-id="${esc(srv.id)}" data-state="${esc(srv.state)}">` +
+    `<div class="lsp-head"><span class="lsp-name"><b>${esc(srv.title)}</b><small>${esc(exts)}</small></span>` +
+    `<span class="lsp-chip lsp-${v.tone}">${esc(v.label)}</span>` +
+    `<button class="btn sm" data-lsp="recheck" data-id="${esc(srv.id)}" data-key="recheck:${esc(srv.id)}"${busy || srv.state === 'starting' ? ' disabled' : ''}>${esc(action)}</button></div>` +
+    `<p class="lsp-msg">${esc(v.detail)}</p>` +
+    (srv.hint ? `<p class="lsp-msg lsp-hint">${esc(srv.hint)}</p>` : '') + opts + '</div>'
+}
+
+// listHTML is every language group. current is the group of the file being edited, whose steps open first.
+export function listHTML(servers, current = '', busy = new Set(), opened = new Map()) {
+  return groupServers(servers).sort((a, b) => Number(b.group === current) - Number(a.group === current)).map(g => {
+    const rows = g.servers.map(srv => {
+      const dflt = srv.state === 'failed' || (g.group === current && srv.state === 'missing' && !g.servers.some(o => o !== srv && o.active))
+      return serverHTML(srv, g.servers, { busy: busy.has(srv.id), open: opened.has(srv.id) ? opened.get(srv.id) : dflt })
+    }).join('')
+    return `<section class="lsp-group" aria-label="${esc(g.group)}"><h5>${esc(g.group)}</h5>${rows}</section>`
+  }).join('')
+}
+
+// outcome is the sentence announced after a recheck.
+export function outcome(srv, searched = []) {
+  if (!srv) return { tone: 'idle', text: '' }
+  switch (srv.state) {
+    case 'running': return { tone: 'ok', text: `${srv.title} is running.` }
+    case 'ready': return { tone: 'ok', text: `${srv.title} is installed at ${srv.path}.` }
+    case 'failed': return { tone: 'err', text: srv.message?.includes(srv.title) ? srv.message : `${srv.title} can't start: ${srv.message || 'it did not say why'}` }
+    case 'starting': return { tone: 'busy', text: `${srv.title} is still starting.` }
+    default: return { tone: 'warn', text: `${srv.title} is still not installed. echo searched ${searched.length} folders, listed under Where echo looks.` }
+  }
+}
+
+let setup = { status: null, error: '', busy: new Set(), opened: new Map(), pane: null, loading: false, poll: 0 }
+const paneOf = () => setup.pane
+const visible = () => { const p = paneOf(); return !!p && !p.hidden && !p.closest('.modal')?.hidden }
+const $in = sel => paneOf()?.querySelector(sel)
+
+function mountSetup() {
+  const modal = document.getElementById('settings')
+  const pane = modal?.querySelector('section[data-pane="languages"]')
+  if (!pane || setup.pane) return
+  setup.pane = pane
+  pane.addEventListener('click', onSetupClick)
+  // toggle does not bubble, so catch it on the way down to remember which steps the user opened.
+  pane.addEventListener('toggle', ev => { const d = ev.target.closest?.('.lsp-how'); if (d) setup.opened.set(d.dataset.id, d.open) }, true)
+  // Look again whenever the pane comes into view: through its nav button, or Settings opening on it.
+  const observer = new MutationObserver(() => {
+    if (visible()) load()
+    else clearTimeout(setup.poll)
+  })
+  for (const el of [modal, pane]) observer.observe(el, { attributes: true, attributeFilter: ['hidden'] })
+}
+
+// openSetup shows Settings on the Languages page.
+export function openSetup() {
+  mountSetup()
+  const modal = document.getElementById('settings')
+  if (!setup.pane || !modal) return
+  if (modal.hidden) ctx.$('#settings-open')?.click()
+  document.querySelector('#settings .set-nav [data-pane="languages"]')?.click()
+}
+
+// setupStatus is an error on the status line that opens the setup page when clicked.
+function setupStatus(msg) {
+  ctx.setStatus(msg, 'err')
+  const s = ctx.$('#status')
+  if (!s) return
+  s.classList.add('lsp-link')
+  s.title = `${msg}\nClick to open Settings → Languages`
+}
+
+function setNotice(tone, text) {
+  const n = $in('#lsp-notice')
+  if (!n) return
+  n.className = `lsp-notice lsp-${tone}`
+  n.textContent = text
+}
+
+function render() {
+  const list = $in('#lsp-list')
+  if (!list) return
+  const focus = document.activeElement?.dataset?.key
+  const st = setup.status
+  list.setAttribute('aria-busy', String(setup.loading))
+  if (!st) {
+    list.innerHTML = setup.error ? '' : '<p class="lsp-msg">Looking for language servers…</p>'
+    setNotice(setup.error ? 'err' : 'idle', setup.error ? `Could not read the language servers: ${setup.error}` : '')
+  } else {
+    if (setup.error) setNotice('err', 'Could not refresh language servers. ' + setup.error)
+    const path = ctx.activeTab?.()?.path || ''
+    const file = $in('#lsp-file')
+    if (file) file.textContent = fileLine(st.servers, path)
+    list.innerHTML = listHTML(st.servers, groupFor(st.servers, path), setup.busy, setup.opened)
+    const dirs = $in('#lsp-dirs')
+    if (dirs) dirs.innerHTML = (st.searched || []).map(d => `<li><code>${esc(d)}</code></li>`).join('')
+  }
+  if (focus) paneOf().querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true })
+  clearTimeout(setup.poll)
+  // A server that is still starting settles soon; look again until it has.
+  if (st?.servers.some(s => s.state === 'starting') && visible()) setup.poll = setTimeout(load, 2000)
+}
+
+async function load() {
+  if (setup.loading) return
+  setup.loading = true
+  render()
+  try { setup.status = await ctx.api('/api/lsp/servers'); setup.error = '' } catch (err) { setup.error = err.message }
+  setup.loading = false
+  render()
+}
+
+async function recheck(id) {
+  if (setup.busy.has(id)) return
+  setup.busy.add(id)
+  setNotice('busy', `Checking ${setup.status?.servers.find(s => s.id === id)?.title || id}…`)
+  render()
+  try {
+    setup.status = await ctx.post('/api/lsp/servers', { id })
+    setup.error = ''
+    const srv = setup.status.servers.find(s => s.id === id), o = outcome(srv, setup.status.searched)
+    setNotice(o.tone, o.text)
+    // The editor should not wait for its next request to use a server that now works.
+    if (srv?.state === 'running' || srv?.state === 'ready') { unsupported.clear(); refresh(0) }
+  } catch (err) { setNotice('err', err.message) }
+  setup.busy.delete(id)
+  render()
+}
+
+async function copy(btn) {
+  const was = btn.textContent
+  try {
+    await ctx.copyText(btn.dataset.cmd)
+    btn.textContent = 'Copied'
+    setNotice('ok', 'Copied. Paste it into your terminal.')
+  } catch (err) {
+    setNotice('err', `Could not copy (${err.message}). Select the command and press ⌘C.`)
+  }
+  setTimeout(() => { btn.textContent = was }, 1600)
+}
+
+function onSetupClick(ev) {
+  const b = ev.target.closest('[data-lsp]')
+  if (!b || b.disabled) return
+  const act = b.dataset.lsp
+  if (act === 'refresh') { setNotice('idle', ''); load() }
+  else if (act === 'recheck') recheck(b.dataset.id)
+  else if (act === 'copy') copy(b)
 }

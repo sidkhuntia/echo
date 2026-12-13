@@ -1,0 +1,56 @@
+/* Settings → Languages (the guided language server setup, built by lsp.js) and the clickable
+   status-line message that leads to it. Colors and fonts are the app's own tokens. */
+
+.lsp-sec { gap: 0; }
+.lsp-sec .btn.sm { font-size: 13px; }
+.lsp-file { margin: 4px 0 0; font-size: 13px; color: var(--fg-2); line-height: 1.45; overflow-wrap: anywhere; }
+.lsp-file:empty { display: none; }
+.lsp-notice { min-height: 20px; margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.lsp-notice:empty { display: none; }
+.lsp-notice.lsp-ok { color: var(--add); }
+.lsp-notice.lsp-warn { color: var(--warn); }
+.lsp-notice.lsp-err { color: var(--del); }
+
+.lsp-group h5 { margin: 20px 0 2px; font: 500 13px var(--sans, inherit); color: var(--fg-2); }
+.lsp-srv { padding: 12px 0; }
+.lsp-srv + .lsp-srv { border-top: 1px solid var(--line); }
+.lsp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.lsp-name { display: grid; flex: 1 1 180px; min-width: 0; gap: 1px; }
+.lsp-name b { font-weight: 500; font-size: 13px; color: var(--fg); }
+.lsp-name small { font: 13px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.lsp-msg { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.lsp-hint { color: var(--fg-2); }
+
+/* A status chip: the word is the signal, the dot only repeats it. */
+.lsp-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 13px; white-space: nowrap; background: var(--hover); color: var(--muted); }
+.lsp-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.lsp-chip.lsp-ok { background: var(--add-soft); color: var(--add); }
+.lsp-chip.lsp-warn { background: var(--warn-soft); color: var(--warn); }
+.lsp-chip.lsp-err { background: var(--del-soft); color: var(--del); }
+.lsp-chip.lsp-busy { background: var(--accent-soft); color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .lsp-chip.lsp-busy::before { animation: lsp-pulse 1.1s ease-in-out infinite; }
+  @keyframes lsp-pulse { 50% { opacity: .25; } }
+}
+
+.lsp-how { margin-top: 8px; }
+.lsp-how > summary, .lsp-where > summary { width: fit-content; padding: 2px 0; font-size: 13px; color: var(--fg-2); cursor: pointer; border-radius: 4px; transition: color 160ms; }
+.lsp-how > summary:hover, .lsp-where > summary:hover { color: var(--fg); }
+.lsp-how > summary:focus-visible, .lsp-where > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lsp-step { margin: 6px 0 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.lsp-opts, .lsp-dirs { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.lsp-opt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lsp-optname { flex: none; min-width: 72px; font-size: 13px; color: var(--fg-2); }
+.lsp-opt code, .lsp-dirs code { flex: 1 1 220px; min-width: 0; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--fg); font: 13px var(--mono); white-space: pre; overflow-x: auto; user-select: all; }
+.lsp-dirs { gap: 4px; }
+.lsp-dirs code { display: block; border-color: transparent; background: none; padding: 1px 0; color: var(--muted); user-select: text; }
+.lsp-opt small { flex-basis: 100%; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.lsp-where { margin-top: 20px; }
+
+/* A status message that opens the setup page. */
+#status.lsp-link { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 620px) {
+  .lsp-opt code { flex-basis: 100%; }
+  .lsp-optname { flex-basis: 100%; }
+}

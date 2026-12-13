@@ -12,6 +12,8 @@
 <link rel="preload" href="/fonts/GeistMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/themes.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/compact.css">
+<link rel="stylesheet" href="/lsp.css">
 </head>
 <body>
 <header class="titlebar">
@@ -145,23 +147,26 @@
         </span>
         <input id="diff-commit" class="field ref" placeholder="commit" autocomplete="off" spellcheck="false" hidden>
         <span id="diff-summary" class="summary"></span>
-        <input id="diff-filter" class="field diff-filter" placeholder="Filter files or text" autocomplete="off" spellcheck="false" aria-label="Filter the review">
-        <select id="diff-status" class="field" title="Show only…" aria-label="Show only" hidden>
-          <option value="all">All files</option><option value="new">New</option><option value="modified">Modified</option><option value="deleted">Deleted</option><option value="renamed">Renamed</option>
-          <option value="noted">With open notes</option>
-        </select>
-        <button id="diff-collapse" class="btn quiet sm" title="Collapse or expand every file" hidden>Collapse all</button>
-        <div id="file-nav" class="seg" hidden><button id="file-prev" title="Previous file (p)" aria-label="Previous file"><svg class="i" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button id="file-next" title="Next file (n)" aria-label="Next file"><svg class="i" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
-        <div id="view-seg" class="seg" role="tablist" title="Review by hunk, or one whole file at a time">
-          <button data-view="hunks" class="on" role="tab" aria-selected="true"title="Every changed file as hunks, with hunk actions">Hunks</button>
-          <button data-view="file" role="tab" aria-selected="false"title="One changed file at a time, whole file, no hunks">Files</button>
+        <div class="diff-tools">
+          <input id="diff-filter" class="field diff-filter" placeholder="Filter files or text" autocomplete="off" spellcheck="false" aria-label="Filter the review">
+          <button id="diff-reset" class="btn quiet sm" aria-label="Clear review filters" hidden>Clear</button>
+          <select id="diff-status" class="field" title="Show only…" aria-label="Show only" hidden>
+            <option value="all">All files</option><option value="new">New</option><option value="modified">Modified</option><option value="deleted">Deleted</option><option value="renamed">Renamed</option>
+            <option value="noted">With open notes</option>
+          </select>
+          <button id="diff-collapse" class="btn quiet sm" title="Collapse or expand every file" hidden>Collapse all</button>
+          <div id="file-nav" class="seg" hidden><button id="file-prev" title="Previous file (p)" aria-label="Previous file"><svg class="i" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button id="file-next" title="Next file (n)" aria-label="Next file"><svg class="i" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
+          <div id="view-seg" class="seg" role="tablist" title="Review by hunk, or one whole file at a time">
+            <button data-view="hunks" class="on" role="tab" aria-selected="true"title="Every changed file as hunks, with hunk actions">Hunks</button>
+            <button data-view="file" role="tab" aria-selected="false"title="One changed file at a time, whole file, no hunks">Files</button>
+          </div>
+          <div class="seg layout-switch" role="tablist" title="Diff layout">
+            <button data-layout="unified" class="on" role="tab" title="Stacked: old and new lines in one column" aria-label="Stacked layout"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg></button>
+            <button data-layout="split" role="tab" title="Split: old version left, new version right" aria-label="Split layout"><svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/></svg></button>
+          </div>
+          <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
+          <label class="toggle" hidden><input id="ignore-ws" type="checkbox"><span class="sw"></span>Hide whitespace</label>
         </div>
-        <div class="seg layout-switch" role="tablist" title="Diff layout">
-          <button data-layout="unified" class="on" role="tab" title="Stacked: old and new lines in one column" aria-label="Stacked layout"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg></button>
-          <button data-layout="split" role="tab" title="Split: old version left, new version right" aria-label="Split layout"><svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/></svg></button>
-        </div>
-        <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
-        <label class="toggle" hidden><input id="ignore-ws" type="checkbox"><span class="sw"></span>Hide whitespace</label>
       </div>
       <div id="log-bar" class="bar-group" hidden>
         <input id="log-q" class="field log-q" placeholder="Search messages or paste a hash" autocomplete="off" spellcheck="false">
@@ -404,6 +409,7 @@
       <button data-pane="layout">Layout</button>
       <button data-pane="review">Review</button>
       <button data-pane="editor">Editor</button>
+      <button data-pane="languages">Languages</button>
       <button data-pane="commit">Commit</button>
     </nav>
     <div class="set-body" tabindex="-1">
@@ -455,6 +461,21 @@
           <select class="field" aria-label="Open in" data-cfg="externalEditor"><option value="">System default</option><option value="code">VS Code</option><option value="cursor">Cursor</option><option value="zed">Zed</option><option value="subl">Sublime Text</option></select></div>
         <label class="set-row"><span class="set-text"><b>Inline blame</b><small>Who last changed the caret line, shown at the end of it.</small></span><span class="toggle"><input id="inline-blame" type="checkbox"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Vim mode</b><small>Modal editing in the editor: motions, operators, visual mode, <kbd>.</kbd> repeat, <kbd>/</kbd> search and <kbd>:w</kbd> <kbd>:q</kbd>. <kbd>j</kbd> and <kbd>k</kbd> still scroll when the editor is not focused.</small></span><span class="toggle"><input id="vim-mode" type="checkbox"><span class="sw"></span></span></label>
+      </section>
+      <section class="set-sec lsp-sec" data-pane="languages" hidden>
+        <h4>Languages</h4>
+        <div class="set-row">
+          <span class="set-text"><b>Language servers</b><small>Enable Go to Definition (F12) and semantic highlighting with tools on your computer. Choose an install command below, run it in your terminal, then recheck.</small></span>
+          <button class="btn sm" data-lsp="refresh" data-key="refresh">Check again</button>
+        </div>
+        <p id="lsp-file" class="lsp-file"></p>
+        <p id="lsp-notice" class="lsp-notice" role="status" aria-live="polite"></p>
+        <div id="lsp-list" class="lsp-list"></div>
+        <details id="lsp-where" class="lsp-where">
+          <summary>Where echo looks</summary>
+          <p class="lsp-step">Echo searches your PATH and the folders below. If you change your PATH, restart Echo.</p>
+          <ul id="lsp-dirs" class="lsp-dirs"></ul>
+        </details>
       </section>
       <section class="set-sec" data-pane="commit" hidden>
         <h4>Commit</h4>

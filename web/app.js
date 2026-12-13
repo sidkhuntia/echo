@@ -1,6 +1,7 @@
 import { renderMarkdown, sanitize } from './markdown.js'
 import { highlight, highlightLines } from './highlight.js'
 import * as Lsp from './lsp.js'
+import { latestRead, reviewTarget, sameHunk } from './continuity.js'
 import { parseDiff } from './diffparse.js'
 import { splitLines, lineDiff } from './linediff.js'
 import { ctx } from './ctx.js'
@@ -163,7 +164,7 @@ const statHTML = c => c.binary ? '<span class="faint">bin</span>' : `${c.added ?
 const conflicted = c => /U/.test(c.code) || c.code === 'AA' || c.code === 'DD'
 
 // ---------- status ----------
-function applyStatus(s) {
+function applyStatus(s, schedule = true) {
   // The server restarted with different web assets; this page's code no longer matches its API.
   if (state.status?.build && s.build && s.build !== state.status.build) return staleBuild()
   const first = !state.status
@@ -185,7 +186,7 @@ function applyStatus(s) {
   Ops.renderOpBar()
   FO.refreshSide()
   if (state.mode === 'file') Ops.renderConflictBar()
-  if (LIVE.includes(scope())) state.mode === 'diff' ? scheduleDiff() : (state.diffStale = true)
+  if (schedule && LIVE.includes(scope())) state.mode === 'diff' ? scheduleDiff() : (state.diffStale = true)
 }
 
 function staleBuild() {
@@ -199,28 +200,35 @@ function staleBuild() {
 
 async function refreshAll() {
   try {
-    state.treeStale = true
-    applyStatus(await api('/api/git/status'))
-    await ensureTree()
-    renderTree()
-    await loadDiff()
+    applyStatus(await api('/api/git/status'), false)
+    await Promise.all([ensureTree().then(renderTree), loadDiff()])
   } catch (e) { setStatus(e.message, 'err') }
 }
 
+const readTree = latestRead(async () => {
+  const nodes = await api('/api/tree')
+  const children = new Map()
+  for (const dir of state.ignKids.keys()) {
+    try { children.set(dir, await api('/api/tree?dir=' + encodeURIComponent(dir))) } catch { children.set(dir, null) }
+  }
+  return { nodes, children }
+}, ({ nodes, children }, generation) => {
+  if (generation !== state.statusSeq) return
+  state.tree = nodes.filter(n => !n.dir && !n.ignored)
+  state.treeExtra = nodes.filter(n => n.dir || n.ignored)
+  state.ignoredFiles.clear()
+  for (const [dir, files] of children) {
+    if (!state.ignKids.has(dir)) continue
+    if (files) state.ignKids.set(dir, files)
+    else state.ignKids.delete(dir)
+  }
+  state.treeStale = false
+})
+
 async function ensureTree() {
   if (!state.treeStale) return
-  state.treeStale = false
-  try {
-    // Plain files drive search and the rest of the page; empty and ignored folders and ignored files only shape the Files tree.
-    const nodes = await api('/api/tree')
-    state.tree = nodes.filter(n => !n.dir && !n.ignored)
-    state.treeExtra = nodes.filter(n => n.dir || n.ignored)
-    // Opened ignored folders are listed again, so a build that rewrites them shows.
-    state.ignoredFiles.clear()
-    for (const dir of [...state.ignKids.keys()]) {
-      try { state.ignKids.set(dir, await api('/api/tree?dir=' + encodeURIComponent(dir))) } catch { state.ignKids.delete(dir) }
-    }
-  } catch (e) { setStatus(e.message, 'err') }
+  try { await readTree(state.statusSeq) }
+  catch (e) { setStatus('Could not refresh files. Reopen Files to retry. ' + e.message, 'err') }
 }
 
 // ---------- file index ----------
@@ -523,8 +531,8 @@ const allDirs = (node, out = []) => {
 }
 
 // The tree draws only the rows in view (plus a margin) between two spacers, so a repository with
-// a hundred thousand files costs the same to scroll as one with a hundred. Rows are a fixed 26px.
-const TREE_ROW = 26, TREE_WINDOW_MIN = 400
+// a hundred thousand files costs the same to scroll as one with a hundred. Use the same row size for the spacers and visible rows.
+const TREE_WINDOW_MIN = 400
 let treeRows = []
 
 function renderTree() {
@@ -561,13 +569,14 @@ function paintTreeWindow(force = false) {
   const box = $('#tree'), total = treeRows.length
   if (!total) { box.innerHTML = '<div class="empty">No path matches.</div>'; return }
   if (total < TREE_WINDOW_MIN) { if (force) box.innerHTML = treeRows.join(''); return }
-  const maxTop = Math.max(0, total * TREE_ROW - (box.clientHeight || 600))
+  const rowHeight = parseFloat(getComputedStyle(box).getPropertyValue('--tree-row'))
+  const maxTop = Math.max(0, total * rowHeight - (box.clientHeight || 600))
   if (box.scrollTop > maxTop) box.scrollTop = maxTop // a shorter list (filter, collapse) must not leave the window past its end
-  const first = Math.max(0, Math.floor(box.scrollTop / TREE_ROW) - 20)
-  const last = Math.min(total, Math.ceil((box.scrollTop + (box.clientHeight || 600)) / TREE_ROW) + 20)
+  const first = Math.max(0, Math.floor(box.scrollTop / rowHeight) - 20)
+  const last = Math.min(total, Math.ceil((box.scrollTop + (box.clientHeight || 600)) / rowHeight) + 20)
   if (!force && box.dataset.first === String(first) && box.dataset.last === String(last)) return
   box.dataset.first = first; box.dataset.last = last
-  box.innerHTML = `<div style="height:${first * TREE_ROW}px"></div>${treeRows.slice(first, last).join('')}<div style="height:${(total - last) * TREE_ROW}px"></div>`
+  box.innerHTML = `<div style="height:${first * rowHeight}px"></div>${treeRows.slice(first, last).join('')}<div style="height:${(total - last) * rowHeight}px"></div>`
 }
 let treeFrame
 $('#tree').addEventListener('scroll', () => { cancelAnimationFrame(treeFrame); treeFrame = requestAnimationFrame(() => paintTreeWindow()) })
@@ -673,10 +682,17 @@ async function discard(paths, worktree) {
 }
 
 // ---------- diff ----------
-let diffTimer
+let diffTimer, diffController
 function scheduleDiff() { clearTimeout(diffTimer); diffTimer = setTimeout(loadDiff, 120) }
 
-async function loadDiff() {
+function loadDiff() {
+  clearTimeout(diffTimer)
+  diffController?.abort()
+  diffController = new AbortController()
+  return state.diffReady = fetchDiff(diffController.signal)
+}
+
+async function fetchDiff(signal) {
   state.diffStale = false
   state.cleanShown = false
   const seq = ++state.diffSeq // before any early return, so a message also retires an older request still in flight
@@ -696,13 +712,16 @@ async function loadDiff() {
   if (state.config.renames !== false) params.set('renames', '1')
   state.diffParams = params
   try {
-    const data = await api('/api/diff?' + params)
+    const data = await api('/api/diff?' + params, { signal })
     if (seq !== state.diffSeq) return
+    const key = params.toString()
+    const anchor = key === state.renderedKey && state.mode === 'diff' && !state.fileView ? diffPos() : null
+    state.renderedKey = key
     state.diffAll = parseDiff(data.text)
     // Git lists untracked files last; the sidebar runs in path order, so the review does too.
     if (LIVE.includes(sc)) state.diffAll.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
     state.diffFiles = filterFiles(state.diffAll)
-    renderDiff()
+    renderDiff(anchor)
   } catch (e) {
     if (seq === state.diffSeq) diffMessage('Can’t diff that', e.message)
   }
@@ -723,6 +742,7 @@ function cleanHTML() {
 
 function diffMessage(title, body, extra = '', keepAll = false) {
   state.diffFiles = []
+  R.review.sel = null
   if (!keepAll) state.diffAll = []
   state.current = -1
   state.hunk = -1
@@ -815,6 +835,7 @@ async function expandFile(i) {
     if (j >= 0) state.diffAll[j] = nf
     const k = state.diffFiles.findIndex(x => x.path === f.path)
     if (k < 0) return
+    if (R.review.sel?.path === f.path) R.review.sel = null
     state.diffFiles[k] = nf
     rerenderFile(k)
     setStatus(next === 100000 ? `${f.path}: whole file` : `${f.path}: ${next} lines of context`)
@@ -826,8 +847,16 @@ function syncCollapseLabel() {
   $('#diff-collapse').textContent = state.diffFiles.some(f => !isFolded(f)) ? 'Collapse all' : 'Expand all'
 }
 
-function renderDiff() {
+function renderDiff(anchor = null) {
   const files = state.diffFiles
+  const pick = R.review.sel
+  if (pick) {
+    const file = files.find(f => f.path === pick.path)
+    if (state.fileView || pick.key !== state.renderedKey || !file || isFolded(file) || !sameHunk(pick.source, file.hunks[pick.hi])) {
+      R.review.sel = null
+      setStatus('Line selection cleared because the review changed')
+    } else file.rendered = true
+  }
   syncCollapseLabel()
   const added = files.reduce((s, f) => s + f.added, 0), deleted = files.reduce((s, f) => s + f.deleted, 0)
   const total = state.diffAll?.length ?? files.length
@@ -846,11 +875,12 @@ function renderDiff() {
   // A huge diff draws file bodies only as they come near the screen.
   state.lazy = files.reduce((n, f) => n + f.lines, 0) > LAZY_LINES
   files.forEach(f => { if (!state.lazy) f.rendered = true })
-  // The hunks are new, so a line selection made in the old ones points at other lines now.
-  R.review.sel = null
   delete view.dataset.path // only the Files view sets it, so its scroll offset is not reused here
   view.innerHTML = files.map(fileHTML).join('')
-  view.scrollTop = top
+  const index = anchor ? files.findIndex(f => f.path === anchor.path) : -1
+  const section = index >= 0 && view.querySelector(`.dfile[data-i="${index}"]`)
+  if (section && state.lazy) ensureRendered(index)
+  view.scrollTop = section ? offsetIn(section, view) + anchor.off : top
   R.refocusEditor()
   observeLazy()
   state.current = -1
@@ -1131,10 +1161,15 @@ function hunkHTML(h, hi, path, total, f) {
 const NOTE_ICON = '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10v7H8.5L5.5 13v-2.5H3z"/></svg>'
 const noteBubble = (f, l, noted) => f && l && l.t !== 'meta' && R.notable() ? `<i class="cm${noted ? ' on' : ''}" title="${noted ? 'This line has a note. Add another' : 'Add a note for the agent'}">${NOTE_ICON}</i>` : ''
 
+function pickedClass(f, hi, line) {
+  const pick = R.review.sel
+  return pick && pick.path === f?.path && pick.hi === hi && pick.lines.has(line.i) ? ' lsel' : ''
+}
+
 function stackedRows(h, f, hi) {
   return h.lines.map(l => {
     const noted = R.hasNoteAt(f, l)
-    const cls = rowClass(l) + (noted ? ' noted' : '')
+    const cls = rowClass(l) + (noted ? ' noted' : '') + pickedClass(f, hi, l)
     const sign = l.t === 'add' ? '+' : l.t === 'del' ? '−' : ''
     const da = R.lineAttr(l)
     const bubbleOld = l.n == null ? noteBubble(f, l, noted) : ''
@@ -1149,7 +1184,7 @@ function splitRows(h, f, hi) {
   const side = (l, isNew) => {
     if (!l) return `<span class="no r-none ${isNew ? 'ns' : ''}"></span><span class="tx r-none"></span>`
     const noted = R.hasNoteAt(f, l)
-    const cls = rowClass(l) + (noted ? ' noted' : '')
+    const cls = rowClass(l) + (noted ? ' noted' : '') + pickedClass(f, hi, l)
     return `<span class="no ${cls} ${isNew ? 'ns' : ''}"${R.lineAttr(l)}>${noteBubble(f, l, noted)}${isNew ? l.n : l.o}</span>${textCell(l, cls)}`
   }
   const notes = l => (f && l ? R.noteRowsHTML(f, hi, l) : '')
@@ -1281,6 +1316,7 @@ function stepHunk(dir) {
 }
 
 async function goTo(path, sec = '') {
+  revealCanvas()
   await setMode('diff')
   // In a one-sided view, a row from the other group flips the view to that group's side.
   if (sec && (scope() === 'worktree' || scope() === 'staged') && scope() !== secScope(sec)) {
@@ -1288,13 +1324,21 @@ async function goTo(path, sec = '') {
     syncScopeInputs()
     await loadDiff()
   }
-  let i = state.diffFiles.findIndex(f => f.path === path)
+  function locate() {
+    const target = reviewTarget(path, state.diffFiles, state.diffAll)
+    if (!target.hidden) return target.index
+    clearDiffFilter()
+    setStatus('Review filters cleared to reveal ' + path)
+    return state.diffFiles.findIndex(f => f.path === path)
+  }
+  let i = locate()
   if (i < 0 && state.changes.has(path) && scope() !== 'head') {
     $('#diff-scope').value = 'head'
     syncScopeInputs()
     await loadDiff()
-    i = state.diffFiles.findIndex(f => f.path === path)
+    i = locate()
   }
+  if (i < 0 && sec) return setStatus('No visible diff for ' + path)
   if (i < 0) return openFile(path)
   if (isFolded(state.diffFiles[i])) { state.folded.set(path, false); rerenderFile(i) }
   goFile(i)
@@ -1345,6 +1389,7 @@ async function openFile(path, { line = 0, fromReview = false, find: hit = null }
   state.recent = [path, ...state.recent.filter(p => p !== path)].slice(0, 30)
   try { localStorage.setItem(storeKey('echo:recent'), JSON.stringify(state.recent)) } catch {}
   state.returnTo = fromReview ? path : ''
+  revealCanvas()
   setMode('file')
   renderTabs()
   renderTree()
@@ -3296,10 +3341,10 @@ async function openPalette(initial = '') {
   renderPalette()
   $('#palette-input').focus()
   // Open at once so keys typed meanwhile land in the palette; repaint when a stale tree arrives.
-  if (state.treeStale) ensureTree().then(() => { if (!$('#palette').hidden) renderPalette() })
+  if (state.treeStale) ensureTree().then(() => { if (!$('#palette').hidden) renderPalette(state.palette.items[state.palette.sel]?.p) })
 }
 
-function renderPalette() {
+function renderPalette(keepPath) {
   const raw = $('#palette-input').value
   $('#palette-input').placeholder = raw.startsWith('>') ? 'Run a command…' : 'Go to file…  (type > for commands)'
   if (raw.startsWith('>')) {
@@ -3309,15 +3354,35 @@ function renderPalette() {
     return paintPalette()
   }
   const q = raw.trim().toLowerCase().replace(/\s+/g, '')
-  const paths = [...new Set([...state.changes.keys(), ...state.tree.map(f => f.path)])]
+  // Files and change maps are replaced as a unit when a new snapshot arrives.
+  if (state.pathTree !== state.tree || state.pathChanges !== state.changes) {
+    state.pathTree = state.tree
+    state.pathChanges = state.changes
+    state.paths = [...new Set([...state.changes.keys(), ...state.tree.map(f => f.path)])]
+  }
+  const paths = state.paths
   let items
   if (!q) {
     // Nothing typed: the files you were just in come first.
     const recent = state.recent.filter(p => paths.includes(p)), rest = paths.filter(p => !recent.includes(p))
-    items = [...recent.map(p => ({ p, hits: [], recent: true })), ...rest.map(p => ({ p, hits: [] }))].slice(0, 60)
+    items = [...recent.map(p => ({ p, hits: [], recent: true })), ...rest.slice(0, 60).map(p => ({ p, hits: [] }))].slice(0, 60)
   } else items = paths.map(p => { const m = fuzzy(q, p); return m && { p, hits: m.hits, score: m.score + (state.changes.has(p) ? 2 : 0) + (state.recent.includes(p) ? 1.5 : 0) } }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 60)
-  state.palette = { items, sel: 0 }
+  state.palette = { items, sel: keepPath ? Math.max(0, items.findIndex(it => it.p === keepPath)) : 0 }
   paintPalette()
+}
+
+function movePalette(delta) {
+  const p = state.palette
+  const next = Math.max(0, Math.min(p.items.length - 1, p.sel + delta))
+  if (next === p.sel) return
+  const old = $('#pitem-' + p.sel), row = $('#pitem-' + next)
+  old.classList.remove('sel')
+  old.setAttribute('aria-selected', 'false')
+  p.sel = next
+  row.classList.add('sel')
+  row.setAttribute('aria-selected', 'true')
+  $('#palette-input').setAttribute('aria-activedescendant', row.id)
+  row.scrollIntoView({ block: 'nearest' })
 }
 
 function paintPalette() {
@@ -3378,17 +3443,9 @@ function applyTheme() {
   if (diagrams.size) repaintDiagrams()
 }
 
-const swatches = new Map()
+// Theme tokens cascade on each sample. No probe nodes or layout reads.
 function swatchHTML(id) {
-  if (!swatches.has(id)) {
-    const probe = document.createElement('div')
-    probe.dataset.theme = id
-    document.body.appendChild(probe)
-    const cs = getComputedStyle(probe)
-    swatches.set(id, ['--surface', '--fg', '--accent', '--add', '--del'].map(v => `<i style="background:${cs.getPropertyValue(v)}"></i>`).join(''))
-    probe.remove()
-  }
-  return `<span class="swatch">${swatches.get(id)}</span>`
+  return `<span class="swatch" aria-hidden="true" data-theme="${id}"><i></i><i></i><i></i><i></i><i></i></span>`
 }
 
 // themeSel is the highlighted row. Moving it previews that theme; Escape puts the saved one back.
@@ -3449,6 +3506,7 @@ const gitOpen = () => $('.desk').classList.contains('git-open')
 const gitPinned = () => !!state.config.gitPinned
 function toggleGit(open = !gitOpen(), tab = '') {
   if (tab) setInspector(tab)
+  if (open) revealCanvas()
   $('.desk').classList.toggle('git-open', open)
   markRail()
   if (open && $('#insp').dataset.insp === 'commit' && changeTally().staged.length) $('#commit-message').focus({ preventScroll: true })
@@ -3457,7 +3515,7 @@ function toggleGit(open = !gitOpen(), tab = '') {
 // Layout settings: the Git panel docked or as a drawer, and which side each panel sits on.
 function applyLayout(changed = false) {
   const desk = $('.desk'), pinned = gitPinned()
-  desk.classList.toggle('pinned', pinned)
+  desk.classList.toggle('pinned', pinned && !floatGit.matches)
   desk.classList.toggle('swap', !!state.config.swapPanels)
   desk.classList.toggle('no-rail', !state.config.showRail)
   document.body.classList.toggle('git-shown-rail', !!state.config.showRail)
@@ -3481,6 +3539,7 @@ function openSettings() {
   $('#settings .set-body').focus?.({ preventScroll: true })
 }
 function showSettingsPane(pane) {
+  $('#settings .set-body').scrollTop = 0
   document.querySelectorAll('#settings [data-pane]').forEach(el => {
     if (el.closest('.set-nav')) {
       const on = el.dataset.pane === pane
@@ -3507,10 +3566,13 @@ function renderSettings() {
       if (el.tagName === 'SELECT' && el.selectedIndex === -1) el.selectedIndex = 0 // unset key: show the first option
     }
   })
+  const selectedTheme = $('#set-themes').contains(document.activeElement) ? document.activeElement.dataset.themeId : null
   const id = themeId()
-  const card = (tid, name, sw) => `<button class="set-theme ${id === tid ? 'on' : ''}" aria-pressed="${id === tid}" data-theme-id="${tid}" title="${esc(name)}">${swatchHTML(sw)}<span>${esc(name)}</span></button>`
+  const preview = sw => `<span class="theme-sample" data-theme="${sw}" aria-hidden="true"><i>−</i><i>+</i><b>fn</b> review()</span>`
+  const card = (tid, name, sw) => `<button class="set-theme ${id === tid ? 'on' : ''}" aria-pressed="${id === tid}" data-theme-id="${tid}" title="${esc(name)}">${preview(sw)}<span>${esc(name)}</span></button>`
   const group = kind => `<h5>${kind === 'light' ? 'Light' : 'Dark'}</h5><div class="set-grid">${THEMES.filter(t => t[2] === kind).map(t => card(t[0], t[1], t[0])).join('')}</div>`
   $('#set-themes').innerHTML = `<div class="set-grid">${card('system', 'System', osLight.matches ? 'echo-paper' : 'echo-ink')}</div>` + group('dark') + group('light')
+  if (selectedTheme) document.querySelector(`#set-themes [data-theme-id="${CSS.escape(selectedTheme)}"]`)?.focus({ preventScroll: true })
 }
 
 function markRail() {
@@ -3821,7 +3883,7 @@ $('#theme-list').addEventListener('mousemove', e => {
 $('#theme-list').onclick = e => { const t = e.target.closest('[data-theme-id]'); if (t) setTheme(t.dataset.themeId) }
 // Picking a theme re-renders the list, so a detached click target still counts as inside the picker.
 document.addEventListener('click', e => { if (!$('#theme-pop').hidden && e.target.isConnected && !e.target.closest('#theme-pop')) toggleThemes(false) })
-osLight.addEventListener('change', () => { applyTheme(); swatches.clear(); if (!$('#theme-pop').hidden) renderThemes() })
+osLight.addEventListener('change', () => { applyTheme(); if (!$('#theme-pop').hidden) renderThemes(); if (!$('#settings').hidden) renderSettings() })
 // Clicks inside commit details, shared by the History tab and the Log view. Returns false if unhandled.
 // Soft reset backs the branch up and keeps the undone work staged, but it rewrites history, so it asks.
 async function resetHere(hash) {
@@ -4171,7 +4233,29 @@ $('#file-more').onclick = e => {
   popMenu(items, r.right - 240, r.bottom + 4)
 }
 $('#refresh').onclick = refreshAll
-const toggleTree = () => $('.desk').classList.toggle('no-tree')
+// A compact window uses one pane at a time. Restore the desktop preference
+// when it grows, without writing transient widths or pinning to config.
+const touchRows = matchMedia('(pointer: coarse), (max-width: 520px)')
+touchRows.addEventListener('change', () => paintTreeWindow(true))
+const compact = matchMedia('(max-width: 700px)')
+const floatGit = matchMedia('(max-width: 980px)')
+let desktopTreeHidden = false
+function fitPanes() {
+  const desk = $('.desk')
+  if (compact.matches) desktopTreeHidden = desk.classList.contains('no-tree')
+  desk.classList.toggle('no-tree', compact.matches || desktopTreeHidden)
+}
+fitPanes()
+compact.addEventListener('change', fitPanes)
+floatGit.addEventListener('change', () => applyLayout())
+const toggleTree = () => {
+  if (compact.matches && gitOpen()) toggleGit(false)
+  $('.desk').classList.toggle('no-tree')
+}
+function revealCanvas() {
+  if (compact.matches) $('.desk').classList.add('no-tree')
+}
+
 $('#tree-toggle').onclick = toggleTree
 $('#git-toggle').onclick = () => toggleGit()
 $('#git-close').onclick = () => toggleGit(false)
@@ -4368,8 +4452,22 @@ $('#scope-seg').addEventListener('click', e => { const b = e.target.closest('[da
 $('#scope-chip-x').onclick = () => { state.fromLog = false; setScope('head') }
 $('#ignore-ws').onchange = loadDiff
 let filterTimer
-$('#diff-filter').addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(refilter, 150) })
+function syncDiffFilter() {
+  const status = $('#diff-status')
+  const reset = $('#diff-reset')
+  reset.hidden = !$('#diff-filter').value && status.value === 'all'
+  reset.textContent = status.value === 'all' ? 'Clear' : status.selectedOptions[0].textContent + ' ×'
+}
+function clearDiffFilter() {
+  clearTimeout(filterTimer)
+  $('#diff-filter').value = ''
+  $('#diff-status').value = 'all'
+  $('#diff-status').dispatchEvent(new Event('change'))
+}
+$('#diff-reset').onclick = () => { clearDiffFilter(); $('#diff-filter').focus() }
+$('#diff-filter').addEventListener('input', () => { syncDiffFilter(); clearTimeout(filterTimer); filterTimer = setTimeout(refilter, 150) })
 $('#diff-status').onchange = () => {
+  syncDiffFilter()
   const v = $('#diff-status').value, f = $('#diff-filter')
   f.classList.toggle('filtered', v !== 'all')
   f.placeholder = v === 'all' ? 'Filter files or text' : `Only ${v === 'noted' ? 'files with notes' : v + ' files'} — filter`
@@ -4406,12 +4504,12 @@ $('#palette').onclick = e => {
   const item = e.target.closest('.pitem')
   if (item) choosePalette(+item.dataset.i)
 }
-$('#palette-input').oninput = renderPalette
+$('#palette-input').oninput = () => renderPalette()
 $('#palette-input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return // an IME's Enter confirms the candidate, not the row
   const p = state.palette
-  if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); p.sel = Math.min(p.items.length - 1, p.sel + 1); paintPalette() }
-  else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); p.sel = Math.max(0, p.sel - 1); paintPalette() }
+  if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); movePalette(1) }
+  else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); movePalette(-1) }
   else if (e.key === 'Enter') { e.preventDefault(); choosePalette(p.sel) }
   else if (e.key === 'Escape') { e.preventDefault(); closePalette() }
   // ⌘P and ⌘K are the palette's own shortcuts: keep them from reaching the browser (Print) and close it.
@@ -4472,7 +4570,12 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' && e.target.closest?.('#ref-menu, #branch-pop')) return
   if (e.key === 'Escape' && (!$('#ref-menu').hidden || !$('#branch-pop').hidden)) { e.preventDefault(); if (!$('#ref-menu').hidden) closeRefMenu(); else { toggleBranchPop(false); $('#branch').focus() } return }
   if (e.key === 'Escape' && !$('#settings').hidden) { e.preventDefault(); $('#settings').hidden = true; if (typing(e)) e.target.blur(); return }
-  if (e.key === 'Escape' && gitOpen() && !gitPinned() && $('#help').hidden && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
+  if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && e.target.closest('#tree-panel') && !typing(e)) {
+    revealCanvas()
+    $('#tree-toggle').focus()
+    return
+  }
+  if (e.key === 'Escape' && gitOpen() && !$('.desk').classList.contains('pinned') && $('#help').hidden && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
   if (e.key === 'Escape' && state.mode === 'diff' && state.fromLog && !typing(e) && $('#help').hidden) { e.preventDefault(); setMode('log'); return }
   if (e.key === 'Escape') {
     const inRepo = !!e.target.closest?.('#repo-pop')
@@ -4682,16 +4785,14 @@ async function restoreView(s) {
 let booting = true, pendingStatus = null
 async function boot() {
   try {
-    const [, status] = await Promise.all([loadConfig(), api('/api/git/status')])
+    const [, status, remote] = await Promise.all([
+      loadConfig(), api('/api/git/status'), api('/api/drafts').then(d => d.session, () => null),
+    ])
     let saved = readSession(status.root)
-    const remote = await api('/api/drafts').then(d => d.session, () => null)
     if (remote?.v === 1 && remote.root === status.root && (!saved || (remote.t || 0) > (saved.t || 0))) saved = remote
     if (saved) restoreInputs(saved)
-    state.treeStale = true
-    applyStatus(status)
-    await ensureTree()
-    renderTree()
-    await loadDiff()
+    applyStatus(status, false)
+    await Promise.all([ensureTree().then(renderTree), loadDiff()])
     if (saved) await restoreView(saved)
     // The workspace overview links to a changed file as /r/<id>/#diff=<path>.
     const open = decodeURIComponent(location.hash).match(/^#diff=(.+)$/)
@@ -4704,7 +4805,8 @@ async function boot() {
   booting = false
   // A boot that failed before the status loaded has nothing true to save over the last session.
   if (state.status) sessionReady = true
-  if (pendingStatus) applyStatus(pendingStatus)
+  if (pendingStatus && JSON.stringify(pendingStatus) !== JSON.stringify(state.status)) applyStatus(pendingStatus)
+  pendingStatus = null
   persistSession()
 }
 syncScopeInputs()

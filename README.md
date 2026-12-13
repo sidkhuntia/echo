@@ -1,6 +1,6 @@
 # echo
 
-A small local-first proof desk for reviewing code written by coding agents, on macOS and Linux.
+Review changes, edit files and stage individual lines in your browser. Echo runs locally on macOS and Linux with the Git you already use.
 
 ![Review: hunks with word-level marks, a note for the agent, and per-hunk Stage and Discard](docs/img/review.png)
 
@@ -75,6 +75,12 @@ Stage, unstage and discard by file, hunk or line · commit, amend (or amend keep
 Syntax highlighting, change bars against HEAD or the index, inline blame, find and **replace** (and replace across files) · auto-indent, bracket and quote closing, comment toggle, move, duplicate and delete lines, jump to the matching bracket, **multiple cursors** · indent detection and settings, line-ending indicator and conversion, trim trailing whitespace and final newline on save, autosave · minimap, indent guides, ruler, visible whitespace, sticky scroll, breadcrumbs, highlighting of other uses of a word · **Vim mode** · Markdown, CSV and image previews, JSON formatting, a read-only side view · rename, duplicate, delete, drag-to-move, reveal and open in another editor from the tree · recent files, reopen closed tab, and a **command palette** (`⌘⇧P`) with every action.
 
 ![Editor with minimap, indent guides and breadcrumbs](docs/img/editor.png)
+
+### Language servers
+
+Open **Settings → Languages** or search for **Set up language servers** in the command palette. Echo shows the tools it can find, prioritizes the open file’s language and explains how to install missing tools. Expand **How to install**, copy a command for a package manager you use, run it in your terminal and choose **Recheck**. Echo never runs a package installer.
+
+Use F12 or ⌘-click to jump to a definition and Control-minus to go back. Basic syntax highlighting works without a language server. If you changed your shell’s PATH after starting Echo, restart Echo so it sees the change.
 
 ## Keyboard
 

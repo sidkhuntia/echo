@@ -1,0 +1,109 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const themes = readFileSync(new URL('./themes.css', import.meta.url), 'utf8')
+const style = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
+
+// ---- colour maths: sRGB, oklab mixing, WCAG contrast ----
+// style.css mixes the chrome in oklch; oklab is the same for these near-neutral colours, so the numbers
+// here are within a hundredth of what the browser paints.
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+const lin = c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const gam = c => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
+function toOklab(rgb) {
+  const [r, g, b] = rgb.map(lin)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
+}
+function fromOklab([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s].map(c => Math.min(1, Math.max(0, gam(c))))
+}
+const mix = (a, p, b) => { const A = toOklab(a), B = toOklab(b); return fromOklab(A.map((v, i) => v * p + B[i] * (1 - p))) }
+const over = (c, alpha, bg) => c.map((v, i) => v * alpha + bg[i] * (1 - alpha))
+const luminance = rgb => { const [r, g, b] = rgb.map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+
+const parsed = {}
+for (const line of themes.split('\n')) {
+  const m = line.match(/^(?::root, )?\[data-theme="([^"]+)"\]\s*\{(.*)\}/)
+  if (!m) continue
+  parsed[m[1]] = Object.fromEntries([...m[2].matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})/g)].map(d => [d[1], hex(d[2])]))
+}
+
+// Every surface a line of small text can sit on: the canvas, the chrome (at its heaviest, 9%), cards,
+// added and deleted rows and their gutters (up to 18%), noted lines (22%) and a hovered row.
+function surfaces(t) {
+  const canvas = t.sunk, chrome = mix(t.fg, 0.09, canvas)
+  return {
+    canvas, chrome, surface: t.surface, 'surface-2': t['surface-2'],
+    add: over(t.add, 0.18, canvas), del: over(t.del, 0.18, canvas), noted: over(t.accent, 0.22, canvas),
+    'add on chrome': over(t.add, 0.12, chrome), hover: over(t.fg, 0.05, chrome),
+  }
+}
+const worst = (color, list) => Math.min(...Object.values(list).map(s => contrast(color, s)))
+
+test('every theme is parsed', () => {
+  assert.ok(Object.keys(parsed).length >= 30)
+  for (const [name, t] of Object.entries(parsed)) for (const k of ['sunk', 'surface', 'fg', 'muted', 'meta', 'faint', 'accent']) assert.ok(t[k], `${name} lacks --${k}`)
+})
+
+test('metadata text (--meta) reads at 4.5:1 on every surface in every theme', () => {
+  for (const [name, t] of Object.entries(parsed)) {
+    const w = worst(t.meta, surfaces(t))
+    assert.ok(w >= 4.5, `${name}: --meta is ${w.toFixed(2)}:1`)
+  }
+})
+
+test('secondary text (--muted) reads at 4.5:1 on the canvas, chrome and cards', () => {
+  for (const [name, t] of Object.entries(parsed)) {
+    const s = surfaces(t)
+    const w = worst(t.muted, { canvas: s.canvas, chrome: s.chrome, surface: s.surface })
+    assert.ok(w >= 4.5, `${name}: --muted is ${w.toFixed(2)}:1`)
+  }
+})
+
+test('--meta is never fainter than --muted, so the hierarchy runs fg, fg-2, meta, muted', () => {
+  for (const [name, t] of Object.entries(parsed)) {
+    const s = surfaces(t)
+    assert.ok(contrast(t.meta, s.canvas) >= contrast(t.muted, s.canvas) - 0.01, `${name}: --meta is fainter than --muted`)
+  }
+})
+
+test('Ink and Paper: accent, on-accent and the diff colours read as text', () => {
+  for (const name of ['echo-ink', 'echo-paper']) {
+    const t = parsed[name], s = surfaces(t)
+    assert.ok(contrast(t['on-accent'], t.accent) >= 4.5, `${name}: primary button text`)
+    assert.ok(contrast(t.accent, s.canvas) >= 4.5, `${name}: accent on the canvas`)
+    assert.ok(contrast(t.add, over(t.add, 0.12, s.canvas)) >= 4.5, `${name}: added text`)
+    assert.ok(contrast(t.del, over(t.del, 0.12, s.canvas)) >= 4.5, `${name}: deleted text`)
+    assert.ok(worst(t["fg-2"], s) >= 6, `${name}: --fg-2`)
+  }
+})
+
+test('faint stays decorative: no text rule in style.css uses it', () => {
+  const offenders = style.split('\n').filter(l => /(^|[;{ ])color:\s*var\(--faint\)/.test(l)).map(l => l.trim().split('{')[0].trim())
+  const allowed = /^(\.sep|\.bp-row \.go|\.qgroup \.tw|\.tnode \.tw|\.tnode \.ic|\.fold|\.fold-sec > summary::before)\b/
+  assert.deepEqual(offenders.filter(o => !allowed.test(o)), [])
+})
+
+test('hunk code follows --ed-fs on the 20px row grid', () => {
+  assert.match(style, /\.hunk \{[^}]*font:\s*var\(--ed-fs, 13px\)\/20px var\(--mono\)/)
+  assert.match(style, /\.code-view, \.editor \{[^}]*font:\s*var\(--ed-fs, 13px\)\/20px/)
+  assert.doesNotMatch(style, /font:\s*12\.5px\/20px/)
+})
+
+test('no side-stripe accents and no transition: all', () => {
+  assert.doesNotMatch(style, /\.(qrow|tnode)\.(current|active) \{[^}]*inset 2px 0 0/)
+  assert.doesNotMatch(style, /\.md-alert[^{]*\{[^}]*border-left/)
+  assert.doesNotMatch(style, /transition:\s*all/)
+})
+
+test('motion honours prefers-reduced-motion', () => {
+  assert.match(style, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*animation: none !important; transition: none !important/)
+})

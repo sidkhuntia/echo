@@ -43,6 +43,7 @@ export function commands() {
     ['Stash all changes', 'Git', () => G.stashFiles([...s.changes.keys()])],
     ...(st.operation ? [[`Continue the ${st.operation}`, 'Git', git({ action: `${st.operation}:continue` })], [`Abort the ${st.operation}`, 'Git', () => document.querySelector('#op-bar [data-op="abort"]')?.click()]] : []),
     ['Save file', 'Editor', () => ctx.saveFile(), '⌘S'],
+    ['Set up language servers…', 'Editor', () => Lsp.openSetup()],
     ['Go to definition', 'Editor', () => Lsp.goToDefinition(), 'F12'], ['Go back from a definition', 'Editor', () => Lsp.goBack(), '⌃-'],
     ['Next conflict (F7)', 'Conflicts', () => document.querySelector('#conflict-bar [data-cf="next"]')?.click()],
     ['Previous conflict (Shift-F7)', 'Conflicts', () => document.querySelector('#conflict-bar [data-cf="prev"]')?.click()],

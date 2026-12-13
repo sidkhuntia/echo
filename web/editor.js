@@ -21,7 +21,7 @@ export function charW() {
 
 export function applySettings() {
   const c = cfg(), root = document.documentElement.style
-  root.setProperty('--ed-fs', (c.fontSize || 12) + 'px')
+  root.setProperty('--ed-fs', (c.fontSize || 13) + 'px')
   const stage = ctx.$('.stage')
   stage.classList.toggle('ws-on', !!c.whitespace)
   stage.classList.toggle('mm-on', !!c.minimap)

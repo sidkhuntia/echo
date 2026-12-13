@@ -743,3 +743,13 @@ Local branches reachable from `HEAD` (`for-each-ref --merged HEAD`) get `merged:
 - **Accepted:** a save through a symlink writes the target and keeps the link, and a path is checked for `.git` after its symlinks are resolved, not only by its name.
 - **Accepted:** a failed save stops whatever was about to act on the saved file (Mark resolved, Keep, stage), and a notes load that failed is reported and blocks saving notes, so a transient error never turns into an overwrite.
 - **Default:** the audit's 281 low-severity findings were not worked through; its findings were checked against the code before any change, and about a quarter were skipped as not real.
+
+## 26. Review continuity and guided setup
+
+- **Accepted:** a Changes row opens its diff even when a review filter hides it. Reveal the target by clearing conflicting review filters. The separate Open action still goes to Editor.
+- **Accepted:** preserve a line pick only for the same comparison and unchanged hunk. Discard stale picks before they can affect a different patch. Prefer file-relative positioning for live updates.
+- **Accepted:** share work within a tree generation, retry failed reads, retire obsolete diff requests and bound Git work for new files. Keep diff order deterministic.
+- **Accepted:** keep local Geist, share the configured code size between editor and review and default new installations to 13 px. Favor legibility, keyboard focus and access to controls when the workspace narrows.
+- **Accepted:** guide language server setup with explicit status, install instructions and a recheck. Installation remains a deliberate user action outside the app. No automatic package downloads or additional service.
+- **Accepted:** use a shared release toolchain version in `.go-version` for CI and GoReleaser. The minimum version for building from source remains in `go.mod`.
+- **Accepted:** below 981 px pinned Git floats without changing the saved preference. At 700 px and below the sidebar and review share one pane. Ink and Paper use a 6% chrome tint, with a separate metadata token in every theme. Theme samples use the same CSS tokens as the work area.

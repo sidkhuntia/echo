@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -801,18 +802,23 @@ func (a *App) handleDiff(w http.ResponseWriter, r *http.Request) {
 			tail = append(tail, old)
 		}
 	}
-	out, err := a.git(append(funcnameArgs(), append(args, tail...)...)...)
+	ctx := r.Context()
+	out, err := a.gitContext(ctx, append(funcnameArgs(), append(args, tail...)...)...)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		if ctx.Err() == nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		}
 		return
 	}
 	if untracked {
-		out += a.untrackedDiff(only)
+		out += a.untrackedDiff(ctx, only)
+		if ctx.Err() != nil {
+			return
+		}
 	}
 	writeJSON(w, map[string]string{"text": out})
 }
 
-// untrackedDiff renders untracked files as new-file diffs; plain `git diff` leaves them out.
 // handleLog pages through history in topological order, so the browser can draw the graph.
 // ref is "all" (every branch, remote, and tag), or one ref; q matches the message, or jumps to a
 // commit when it is a hash; author and path filter like `git log --author` and `git log -- path`.
@@ -1160,16 +1166,27 @@ func (a *App) handleContains(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, parseContains(out))
 }
 
-func (a *App) untrackedDiff(only string) string {
+// untrackedWorkers bounds the concurrent `git diff --no-index` processes; each is short-lived and I/O light,
+// so a few per core is plenty and more only adds scheduling cost.
+var untrackedWorkers = max(2, min(runtime.GOMAXPROCS(0), 8))
+
+// untrackedDiff renders untracked files as new-file diffs; plain `git diff` leaves them out. A cancelled
+// ctx stops it between files and returns nothing, since a partial diff would look like a whole one.
+func (a *App) untrackedDiff(ctx context.Context, only string) string {
 	lsArgs := []string{"ls-files", "--others", "--exclude-standard", "-z"}
 	if only != "" {
 		lsArgs = append(lsArgs, "--", only)
 	}
-	out, err := a.git(lsArgs...)
+	out, err := a.gitContext(ctx, lsArgs...)
 	if err != nil {
 		return ""
 	}
-	var b strings.Builder
+	// Stat in order, which is cheap, so only files that need a diff cost a process.
+	type job struct {
+		rel  string
+		size int64
+	}
+	var jobs []job
 	for _, rel := range strings.Split(out, "\x00") {
 		if rel == "" {
 			continue
@@ -1182,13 +1199,72 @@ func (a *App) untrackedDiff(only string) string {
 		if err != nil || info.IsDir() {
 			continue
 		}
-		if info.Size() > maxUntrackedDiff {
-			fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\necho: %d bytes, too large to diff\n", rel, rel, info.Size())
-			continue
+		jobs = append(jobs, job{rel, info.Size()})
+	}
+	// diffOne renders one file: a placeholder past the size cap, otherwise `git diff --no-index`, which
+	// exits 1 when the files differ, so the error is expected and stdout is the diff.
+	diffOne := func(j job) string {
+		if j.size > maxUntrackedDiff {
+			return fmt.Sprintf("diff --git a/%s b/%s\nnew file mode 100644\necho: %d bytes, too large to diff\n", j.rel, j.rel, j.size)
 		}
-		// --no-index exits 1 when the files differ, so the error is expected; stdout is the diff.
-		d, _ := a.git(append(funcnameArgs(), "diff", "--no-index", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--", "/dev/null", rel)...)
-		b.WriteString(d)
+		d, _ := a.gitContext(ctx, append(funcnameArgs(), "diff", "--no-index", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--", "/dev/null", j.rel)...)
+		return d
+	}
+
+	// A bounded pool runs the processes, which dominate the cost. Results land in their own slot and are
+	// joined in listing order, so the output matches a serial run. A job starts only while its index is
+	// within twice the worker count of the first unjoined one, which caps the diffs held in memory at once.
+	workers := min(untrackedWorkers, len(jobs))
+	results := make([]string, len(jobs))
+	done := make([]chan struct{}, len(jobs))
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				if ctx.Err() == nil {
+					results[i] = diffOne(jobs[i])
+				}
+				close(done[i])
+			}
+		}()
+	}
+	window := make(chan struct{}, 2*workers)
+	go func() {
+		defer close(next)
+		for i := range jobs {
+			select {
+			case window <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case next <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var b strings.Builder
+	for i := range jobs {
+		select {
+		case <-done[i]:
+			b.WriteString(results[i])
+			results[i] = ""
+			<-window
+		case <-ctx.Done():
+			wg.Wait()
+			return ""
+		}
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ""
 	}
 	return b.String()
 }
@@ -1211,7 +1287,12 @@ func (a *App) gitCmdContext(ctx context.Context, args ...string) *exec.Cmd {
 
 // git returns stdout only, so warnings on stderr never leak into parsed output.
 func (a *App) git(args ...string) (string, error) {
-	cmd := a.gitCmd(args...)
+	return a.gitContext(context.Background(), args...)
+}
+
+// gitContext is git that dies with ctx, so a request the browser abandoned stops its Git processes.
+func (a *App) gitContext(ctx context.Context, args ...string) (string, error) {
+	cmd := a.gitCmdContext(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

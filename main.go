@@ -433,6 +433,7 @@ func (a *App) mux() *http.ServeMux {
 	mux.HandleFunc("/api/tree", a.handleTree)
 	mux.HandleFunc("/api/file", a.handleFile)
 	mux.HandleFunc("/api/raw", a.handleRaw)
+	mux.HandleFunc("/api/lsp/servers", a.handleLSPServers)
 	mux.HandleFunc("/api/lsp/definition", a.handleLSPDefinition)
 	mux.HandleFunc("/api/lsp/tokens", a.handleLSPTokens)
 	mux.HandleFunc("/api/git/status", a.handleGitStatus)
@@ -757,7 +758,7 @@ func (a *App) shutdown(why string) {
 
 func loadConfig() Config {
 	cfg := Config{DiffMode: "unified", GutterBase: "head", Blame: "line", Panels: []string{"tree", "editor", "git"}, PanelSizes: map[string]int{},
-		Renames: true, WordDiff: true, Indent: "auto", FontSize: 12, IndentGuides: true, Sticky: true, AutoClose: true, Occurrences: true, WorkspaceBar: true, Trace: true}
+		Renames: true, WordDiff: true, Indent: "auto", FontSize: 13, IndentGuides: true, Sticky: true, AutoClose: true, Occurrences: true, WorkspaceBar: true, Trace: true}
 	data, err := os.ReadFile(configPath())
 	if err == nil {
 		if json.Unmarshal(data, &cfg) != nil {

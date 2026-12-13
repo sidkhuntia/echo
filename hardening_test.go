@@ -312,7 +312,7 @@ func TestConfigDefaultsAndEditorSettings(t *testing.T) {
 	a := newApp(t.TempDir(), 6030)
 	var cfg Config
 	_ = json.Unmarshal(request(a, "GET", "/api/config", "").Body.Bytes(), &cfg)
-	if !cfg.Renames || !cfg.WordDiff || cfg.FontSize != 12 || cfg.Indent != "auto" || !cfg.AutoClose {
+	if !cfg.Renames || !cfg.WordDiff || cfg.FontSize != 13 || cfg.Indent != "auto" || !cfg.AutoClose {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	if w := request(a, "POST", "/api/config", `{"renames":false,"tabSize":2,"indent":"spaces","autosave":"delay","externalEditor":"code","ruler":80}`); w.Code != 200 {

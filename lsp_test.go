@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -287,5 +288,247 @@ func TestJavaHomeEnv(t *testing.T) {
 	}
 	if got := lspEnv("JAVA_HOME=/x"); strings.Count(strings.Join(got, "\n"), "JAVA_HOME=") != 1 {
 		t.Errorf("lspEnv kept the inherited JAVA_HOME: %v", got)
+	}
+}
+
+// withCatalog swaps the server catalog for a test, so what is installed on the machine running the
+// tests cannot change the answer.
+func withCatalog(t *testing.T, servers ...lspServer) {
+	t.Helper()
+	old := lspServers
+	lspServers = servers
+	t.Cleanup(func() { lspServers = old })
+}
+
+func lspStatusVia(t *testing.T, a *App, method, body string) LSPStatus {
+	t.Helper()
+	r := httptest.NewRequest(method, "/api/lsp/servers", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	a.handleLSPServers(w, r)
+	if w.Code != 200 {
+		t.Fatalf("%s /api/lsp/servers = %d %s", method, w.Code, w.Body)
+	}
+	var st LSPStatus
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatalf("bad status JSON: %v\n%s", err, w.Body)
+	}
+	return st
+}
+
+func serverInfo(t *testing.T, st LSPStatus, id string) LSPServerInfo {
+	t.Helper()
+	for _, s := range st.Servers {
+		if s.ID == id {
+			return s
+		}
+	}
+	t.Fatalf("no %q in %+v", id, st.Servers)
+	return LSPServerInfo{}
+}
+
+func TestLSPSetupReportsMissing(t *testing.T) {
+	a := testRepo(t)
+	withCatalog(t, lspServer{ID: "gopls", Title: "gopls", Group: "Go", Cmd: []string{"echo-no-such-gopls"}, Langs: map[string]string{".go": "go"}})
+	st := lspStatusVia(t, a, "GET", "")
+	s := serverInfo(t, st, "gopls")
+	if s.State != "missing" || s.Path != "" || s.Active || len(s.Install) == 0 {
+		t.Errorf("missing server = %+v", s)
+	}
+	if !reflect.DeepEqual(s.Extensions, []string{".go"}) || s.Group != "Go" || s.Command != "echo-no-such-gopls" {
+		t.Errorf("missing server lost its description: %+v", s)
+	}
+	if len(st.Searched) == 0 || st.Platform == "" {
+		t.Errorf("status = %+v", st)
+	}
+	if len(a.lsp.entries) != 0 {
+		t.Error("reading the status started a server")
+	}
+	// A recheck of a server that is still absent starts nothing and says so.
+	st = lspStatusVia(t, a, "POST", `{"id":"gopls"}`)
+	if s := serverInfo(t, st, "gopls"); s.State != "missing" || len(a.lsp.entries) != 0 {
+		t.Errorf("recheck of a missing server = %+v, %d entries", s, len(a.lsp.entries))
+	}
+}
+
+func TestLSPSetupFakeServerLifecycle(t *testing.T) {
+	a := testRepo(t)
+	fake := fakeServer(t, a.root)
+	fake.Title, fake.Group = "fake", "Go"
+	withCatalog(t, fake)
+	t.Cleanup(a.lsp.stopAll)
+
+	s := serverInfo(t, lspStatusVia(t, a, "GET", ""), "fake")
+	if s.State != "ready" || !s.Active || s.Path == "" || len(s.Install) != 0 {
+		t.Errorf("installed server before use = %+v", s)
+	}
+	if len(a.lsp.entries) != 0 {
+		t.Fatal("reading the status started a server")
+	}
+	// Recheck starts it, so the page learns the outcome without a file asking first.
+	s = serverInfo(t, lspStatusVia(t, a, "POST", `{"id":"fake"}`), "fake")
+	if s.State != "running" || !s.Colors {
+		t.Errorf("after recheck = %+v", s)
+	}
+	first := a.lsp.entries["fake"].c
+	// Rechecking a running server restarts it and stops the old process.
+	s = serverInfo(t, lspStatusVia(t, a, "POST", `{"id":"fake"}`), "fake")
+	if s.State != "running" || a.lsp.entries["fake"].c == first {
+		t.Errorf("restart = %+v", s)
+	}
+	select {
+	case <-first.dead:
+	case <-time.After(5 * time.Second):
+		t.Error("the old server was still running after a recheck")
+	}
+	// A server that dies is reported, with a reason.
+	a.lsp.entries["fake"].c.kill()
+	<-a.lsp.entries["fake"].c.dead
+	if s := serverInfo(t, lspStatusVia(t, a, "GET", ""), "fake"); s.State != "failed" || s.Message == "" {
+		t.Errorf("after the server died = %+v", s)
+	}
+}
+
+func TestLSPSetupFailedStartAndRetry(t *testing.T) {
+	a := testRepo(t)
+	script := filepath.Join(t.TempDir(), "badls")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho 'boom: it broke' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	withCatalog(t, lspServer{ID: "bad", Title: "bad", Group: "Go", Cmd: []string{script}, Langs: map[string]string{".go": "go"}})
+	t.Cleanup(a.lsp.stopAll)
+
+	s := serverInfo(t, lspStatusVia(t, a, "POST", `{"id":"bad"}`), "bad")
+	if s.State != "failed" || !strings.Contains(s.Message, "boom: it broke") {
+		t.Fatalf("a server that exits at start = %+v", s)
+	}
+	if s := serverInfo(t, lspStatusVia(t, a, "GET", ""), "bad"); s.State != "failed" {
+		t.Errorf("the failure was not remembered: %+v", s)
+	}
+	// Fix the install: the next recheck retries at once instead of waiting out lspRetry.
+	fake := fakeServer(t, a.root)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec '"+fake.Cmd[0]+"' '"+fake.Cmd[1]+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s := serverInfo(t, lspStatusVia(t, a, "POST", `{"id":"bad"}`), "bad"); s.State != "running" {
+		t.Errorf("after fixing it, recheck = %+v", s)
+	}
+}
+
+func TestLSPServersRequests(t *testing.T) {
+	a := testRepo(t)
+	for _, c := range []struct {
+		method, body string
+		want         int
+	}{{"PUT", "", 405}, {"DELETE", "", 405}, {"POST", `{"id":"nope"}`, 404}, {"POST", `not json`, 400}} {
+		w := httptest.NewRecorder()
+		a.handleLSPServers(w, httptest.NewRequest(c.method, "/api/lsp/servers", strings.NewReader(c.body)))
+		if w.Code != c.want {
+			t.Errorf("%s %q = %d, want %d", c.method, c.body, w.Code, c.want)
+		}
+	}
+}
+
+func TestLSPInstallOptions(t *testing.T) {
+	dir := t.TempDir()
+	fakeTool := filepath.Join(dir, "npm")
+	if err := os.WriteFile(fakeTool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, s := range lspServers {
+			opts := installOptions(s.ID, goos)
+			if len(opts) == 0 {
+				t.Errorf("%s on %s has no install instructions", s.ID, goos)
+			}
+			seenMissing := false
+			for _, o := range opts {
+				if o.Command == "" && o.Note == "" {
+					t.Errorf("%s on %s: %+v says nothing", s.ID, goos, o)
+				}
+				if o.Needs != "" && o.Command == "" {
+					t.Errorf("%s on %s: %+v needs a tool but has no command", s.ID, goos, o)
+				}
+				if !o.Found {
+					seenMissing = true
+				} else if seenMissing {
+					t.Errorf("%s on %s: an option whose tool is installed comes after one whose is not: %+v", s.ID, goos, opts)
+				}
+			}
+		}
+	}
+	opts := installOptions("typescript", "linux")
+	if len(opts) != 1 || opts[0].Needs != "npm" || !opts[0].Found || !strings.HasPrefix(opts[0].Command, "npm install -g ") {
+		t.Errorf("typescript on linux = %+v", opts)
+	}
+	// Homebrew is listed first on macOS, but a machine without it should be pointed at npm first.
+	got := installOptions("typescript", "darwin")
+	if _, haveBrew := lookPath("brew"); len(got) != 2 || (!haveBrew && got[0].Needs != "npm") {
+		t.Errorf("typescript on darwin = %+v", got)
+	}
+	if got := installOptions("unknown", "darwin"); len(got) != 0 {
+		t.Errorf("unknown server = %+v", got)
+	}
+}
+
+func TestLSPFailureHint(t *testing.T) {
+	cases := []struct{ id, msg, want string }{
+		{"rust-analyzer", "rust-analyzer did not start: error: Unknown binary 'rust-analyzer' in official toolchain", "component"},
+		{"jdtls", "jdtls did not start: jdtls requires at least Java 21", "Java 21"},
+		{"clangd", "clangd did not start: exit status 1", ""},
+	}
+	for _, c := range cases {
+		if got := failureHint(c.id, c.msg); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("failureHint(%s, %q) = %q, want it to mention %q", c.id, c.msg, got, c.want)
+		}
+	}
+}
+
+func TestJavaProblem(t *testing.T) {
+	jdk := func(version string) string {
+		home := t.TempDir()
+		os.WriteFile(filepath.Join(home, "release"), []byte("JAVA_VERSION=\""+version+"\"\n"), 0o644)
+		return home
+	}
+	t.Setenv("JAVA_HOME", "")
+	if p := javaProblem(21); p != "" {
+		t.Errorf("no JAVA_HOME: %q", p)
+	}
+	t.Setenv("JAVA_HOME", jdk("21.0.1"))
+	if p := javaProblem(21); p != "" {
+		t.Errorf("Java 21: %q", p)
+	}
+	t.Setenv("JAVA_HOME", t.TempDir())
+	if p := javaProblem(21); p != "" {
+		t.Errorf("an unreadable JDK is not a known problem: %q", p)
+	}
+	t.Setenv("JAVA_HOME", jdk("17.0.2"))
+	// A newer JDK elsewhere on the machine is what jdtls is started with, so then there is no problem.
+	p := javaProblem(21)
+	if newer := javaHomeEnv(21); (len(newer) == 0) != (p != "") || (p != "" && !strings.Contains(p, "Java 17")) {
+		t.Errorf("Java 17 with newer = %v: %q", newer, p)
+	}
+}
+
+func TestSearchedDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GOPATH", "")
+	t.Setenv("PATH", "/usr/bin"+string(os.PathListSeparator)+"/usr/bin")
+	dirs := searchedDirs()
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if seen[d] {
+			t.Errorf("%s listed twice in %v", d, dirs)
+		}
+		seen[d] = true
+		if strings.HasPrefix(d, home) {
+			t.Errorf("%s names the home folder in full", d)
+		}
+	}
+	for _, want := range []string{"~/go/bin", "~/.cargo/bin", "~/.local/bin", "/opt/homebrew/opt/llvm/bin"} {
+		if !seen[want] {
+			t.Errorf("%s is not searched: %v", want, dirs)
+		}
 	}
 }

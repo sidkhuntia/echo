@@ -195,7 +195,7 @@ export function handleDiffClick(e) {
 function toggleLine(f, hi, l, range) {
   const h = f.hunks[hi]
   const prev = review.sel
-  if (!prev || prev.path !== f.path || prev.hi !== hi) review.sel = { path: f.path, hi, lines: new Set(), anchor: null }
+  if (!prev || prev.path !== f.path || prev.hi !== hi) review.sel = { path: f.path, hi, key: ctx.state.renderedKey, source: h, lines: new Set(), anchor: null }
   // The hunk the selection leaves is drawn without it.
   const left = prev && review.sel !== prev ? ctx.state.diffFiles.find(x => x.path === prev.path) : null
   const s = review.sel
