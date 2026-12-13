@@ -437,7 +437,17 @@ function pickBar() {
 
 // Returns true when the click only changed the selection, so the caller skips opening the diff.
 function pick(e, sec, path) {
-  const had = state.qsel.size, k = qkey(sec, path), rows =[...document.querySelectorAll(`.qrow[data-sec="${sec}"]`)].map(r => r.dataset.path)
+  const k = qkey(sec, path)
+  if (!e.shiftKey && !mod(e)) {
+    // Replacing the clicked element between pointer events swallows dblclick.
+    state.qsel = new Set([k])
+    state.qanchor = k
+    $('#queue .pickbar')?.remove()
+    document.querySelectorAll('#queue .qrow.picked').forEach(row => row.classList.remove('picked'))
+    e.target.closest('.qrow').classList.add('picked')
+    return false
+  }
+  const rows = [...document.querySelectorAll(`.qrow[data-sec="${sec}"]`)].map(r => r.dataset.path)
   if (e.shiftKey && state.qanchor && state.qanchor.startsWith(sec + '\t') && rows.includes(state.qanchor.slice(sec.length + 1))) {
     const a = rows.indexOf(state.qanchor.slice(sec.length + 1)), b = rows.indexOf(path)
     state.qsel = new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => qkey(sec, p)))
@@ -445,7 +455,7 @@ function pick(e, sec, path) {
     if (pickedSec() !== sec) state.qsel.clear()
     state.qsel.has(k) ? state.qsel.delete(k) : state.qsel.add(k)
     state.qanchor = k
-  } else { state.qsel = new Set([k]); state.qanchor = k; if (had) renderQueue(); return false }
+  } else { state.qsel = new Set([k]); state.qanchor = k; renderQueue(); return false }
   renderQueue()
   return true
 }

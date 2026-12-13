@@ -2,11 +2,11 @@
 
 ## 0.12.0 (2026-12-13)
 
-- **Review stays in place.** Click a changed file hidden by the review filters to reveal it. Clear active filters in one step. Live redraws remember your position within the file and retain line picks only when the comparison and hunk still match.
+- **Review stays in place.** Click a changed file hidden by the review filters to reveal it. Clear active filters in one step. Double-clicking a changed file reliably opens the editor. Live redraws remember your position within the file and retain line picks only when the comparison and hunk still match.
 - **Language setup.** Settings → Languages lists detected tools for Go, JavaScript and TypeScript, Python, Rust, C-family languages and Java. Copy installation commands, see what failed and recheck the result. Installation stays in your terminal.
 - **Readability.** All 32 themes have clearer metadata. Settings previews code and change colors. Review and Editor share the code size, defaulting to 13 px for new installations. Narrow windows get a compact review toolbar, a floating Git drawer and a single-pane layout on small screens.
 - **Responsiveness.** Startup overlaps independent reads, the file tree retries failed loads and Quick Open reuses its rows on arrow keys. Superseded diff requests stop their Git work. New files are processed concurrently with at most eight workers per request and returned in Git order.
-- **Distribution.** CI and release builds use Go 1.27.5. This release includes the Java startup fix from the unpublished 0.11.2 tag.
+- **Distribution.** CI and release builds use Go 1.27.5 with an updated CI checker that can parse this toolchain. This release includes the Java startup fix from the unpublished 0.11.2 tag.
 
 ## 0.11.2 (2026-11-03)
 
