@@ -795,11 +795,17 @@ function observeLazy() { renderNear() }
 function renderNear() {
   if (!state.lazy) return
   const view = $('#diff'), vr = view.getBoundingClientRect(), margin = 1500
+  // Measure first, write second: rendering a body between measurements forced a reflow
+  // before the next body's rect could be read, one per file while scrolling a lazy diff.
+  // Rects are the pass-start ones; the scroll handler re-runs this every frame, so a body
+  // this pass's margin decisions missed is picked up on the next one.
+  const near = []
   for (const el of view.querySelectorAll('.dbody[data-lazy]')) {
     const r = el.getBoundingClientRect()
     if (r.top > vr.bottom + margin) break
-    if (r.bottom >= vr.top - margin) renderBody(+el.closest('.dfile').dataset.i)
+    if (r.bottom >= vr.top - margin) near.push(+el.closest('.dfile').dataset.i)
   }
+  for (const i of near) renderBody(i)
 }
 
 function renderBody(i) {
