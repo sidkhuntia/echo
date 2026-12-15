@@ -32,7 +32,7 @@ const state = {
   amending: false, fileView: false, fileIdx: 0, filePath: '',
   tree: [], treeExtra: [], ignKids: new Map(), ignoredFiles: new Set(), treeStale: true, tabs: [], active: -1, selected: '',
   status: null, changes: new Map(), folded: new Map(),
-  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '',
+  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '', branchFocusKey: '',
   diffFiles: [], diffSeq: 0, current: -1, hunk: -1, commit: '', returnTo: '', statusSeq: 0,
   // diffStale: the diff missed an update while Files mode was showing; it reloads on the way back to Review.
   diffStale: false, diffReady: Promise.resolve(), diffScroll: 0,
@@ -2528,18 +2528,19 @@ const remoteMergedHTML = (s, ref) => s.remoteMerged?.includes(ref) ? '<span clas
 
 function renderBranches() {
   if (state.rail !== 'branches') return
+  const hadFocus = $('#branches').contains(document.activeElement)
   const s = state.status || {}, f = $('#file-filter').value.toLowerCase()
   const inLog = state.mode === 'log' ? $('#log-ref').value : ''
   const local = new Map((s.local || []).map(b => [b.name, b]))
   const match = n => !f || n.toLowerCase().includes(f)
-  const row = (ref, kind, label, depth, extra = '') => `<div class="tnode bref ${ref === inLog ? 'active' : ''} ${kind === 'local' && ref === s.branch ? 'current' : ''}" data-ref="${esc(ref)}" data-kind="${kind}" style="padding-left:${6 + depth * 14}px" title="${esc(ref)}\nClick to show in the Log"><span class="tw"></span>${kind === 'tag' ? ICONS.tag : ICONS.branch}<span class="nm">${esc(label)}</span>${extra}${copyBtn(ref, 'bcopy')}<button class="bmore" data-more title="Actions" aria-label="Actions for ${esc(ref)}">⋯</button></div>`
+  const row = (ref, kind, label, depth, extra = '') => `<div class="tnode bref ${ref === inLog ? 'active' : ''} ${kind === 'local' && ref === s.branch ? 'current' : ''}" tabindex="-1" data-k="br:${kind}:${esc(ref)}" data-ref="${esc(ref)}" data-kind="${kind}" style="padding-left:${6 + depth * 14}px" title="${esc(ref)}\nClick to show in the Log"><span class="tw"></span>${kind === 'tag' ? ICONS.tag : ICONS.branch}<span class="nm">${esc(label)}</span>${extra}${copyBtn(ref, 'bcopy')}<button class="bmore" data-more title="Actions" aria-label="Actions for ${esc(ref)}">⋯</button></div>`
   // Names group into folders by their "/" prefixes, as IntelliJ does ("feat/x" sits under "feat").
   const tree = (key, names, kind, depth) => {
     const render = (node, d) => {
       let h = ''
       for (const [n, dir] of [...node.dirs].sort((a, b) => a[0].localeCompare(b[0]))) {
         const open = f || !state.bClosed.has(key + ':' + dir.path)
-        h += `<div class="tnode dir" data-bdir="${esc(key + ':' + dir.path)}" style="padding-left:${6 + d * 14}px"><span class="tw">${open ? '▾' : '▸'}</span>${ICONS.dir}<span class="nm">${esc(n)}</span></div>`
+        h += `<div class="tnode dir" tabindex="-1" data-k="bd:${esc(key + ':' + dir.path)}" data-bdir="${esc(key + ':' + dir.path)}" style="padding-left:${6 + d * 14}px"><span class="tw">${open ? '▾' : '▸'}</span>${ICONS.dir}<span class="nm">${esc(n)}</span></div>`
         if (open) h += render(dir, d + 1)
       }
       for (const p of node.files) h += row(p, kind, basename(p), d, kind === 'local' ? trackHTML(local.get(p)) + mergedHTML(local.get(p)) : kind === 'remote' ? remoteMergedHTML(s, p) : '')
@@ -2552,14 +2553,23 @@ function renderBranches() {
     const open = f || !state.bClosed.has(key)
     const body = tree(key, names, kind, 1)
     if (f && !body) return ''
-    return `<div class="tnode dir bsec" data-bdir="${key}"><span class="tw">${open ? '▾' : '▸'}</span><span class="nm">${title}</span><span class="count">${names.length}</span></div>${open ? body : ''}`
+    return `<div class="tnode dir bsec" tabindex="-1" data-k="bd:${esc(key)}" data-bdir="${key}"><span class="tw">${open ? '▾' : '▸'}</span><span class="nm">${title}</span><span class="count">${names.length}</span></div>${open ? body : ''}`
   }
-  const top = (ref, label) => `<div class="tnode bref ${inLog === ref ? 'active' : ''}" data-ref="${ref}" data-kind="view" style="padding-left:6px"><span class="tw"></span><span class="nm">${label}</span></div>`
+  const top = (ref, label) => `<div class="tnode bref ${inLog === ref ? 'active' : ''}" tabindex="-1" data-k="br:view:${ref}" data-ref="${ref}" data-kind="view" style="padding-left:6px"><span class="tw"></span><span class="nm">${label}</span></div>`
   $('#branches').innerHTML = s.git === false ? '<div class="empty">Not a Git repository.</div>'
     : top('all', 'All branches') + top('HEAD', `Current branch${s.branch ? ` <span class="faint">${esc(s.branch)}</span>` : ''}`)
       + section('local', 'Local', (s.local || []).map(b => b.name), 'local')
       + section('remote', 'Remote', s.remote || [], 'remote')
       + section('tags', 'Tags', s.tags || [], 'tag')
+  // One roving Tab stop (see the keydown handler below); the remembered row wins, else the
+  // row the Log is filtered by, else the first.
+  const box = $('#branches'), rowsAll = [...box.querySelectorAll('.tnode')]
+  if (!rowsAll.some(el => el.dataset.k === state.branchFocusKey)) {
+    const active = box.querySelector('.bref.active') || rowsAll[0]
+    state.branchFocusKey = active?.dataset.k || ''
+  }
+  rowsAll.forEach(el => el.tabIndex = el.dataset.k === state.branchFocusKey ? 0 : -1)
+  if (hadFocus) box.querySelector(`.tnode[data-k="${CSS.escape(state.branchFocusKey)}"]`)?.focus({ preventScroll: true })
 }
 
 // refActions lists what a ref's menu offers, IntelliJ-style, relative to the current branch.
@@ -4284,15 +4294,51 @@ $('#branches').addEventListener('click', e => {
   if (cp) return copyRef(cp)
   const dir = e.target.closest('[data-bdir]')
   if (dir) {
+    state.branchFocusKey = dir.dataset.k
     const k = dir.dataset.bdir
     state.bClosed.has(k) ? state.bClosed.delete(k) : state.bClosed.add(k)
     return renderBranches()
   }
   const row = e.target.closest('.bref')
   if (!row) return
+  state.branchFocusKey = row.dataset.k
   if (e.target.closest('[data-more]')) return openRefMenu(row.dataset.ref, row.dataset.kind, e.target.closest('[data-more]'))
   if (state.mode !== 'log') setMode('log').then(() => setLogRef(row.dataset.ref))
   else setLogRef(row.dataset.ref)
+})
+// The Branches rail's rows are keyboard rows too, with the same roving Tab stop as the
+// Files tree: arrows move, Enter/Space activates exactly as a click does (fold a section
+// or folder, filter the Log by a ref). The copy and ⋯ buttons inside a row are real
+// buttons and keep their native behavior.
+function focusBranchRow(idx) {
+  const rows = [...$('#branches').querySelectorAll('.tnode')]
+  if (!rows.length) return
+  idx = Math.max(0, Math.min(rows.length - 1, idx))
+  state.branchFocusKey = rows[idx].dataset.k
+  rows.forEach(el => el.tabIndex = el.dataset.k === state.branchFocusKey ? 0 : -1)
+  rows[idx].focus()
+}
+$('#branches').addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  const row = e.target.closest?.('.tnode')
+  if (!row || e.target.closest('button')) return
+  const rows = [...$('#branches').querySelectorAll('.tnode')]
+  const idx = rows.indexOf(row)
+  if (idx < 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault(); e.stopPropagation()
+    focusBranchRow(e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1)
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation()
+    if (row.dataset.bdir) {
+      const k = row.dataset.bdir
+      state.bClosed.has(k) ? state.bClosed.delete(k) : state.bClosed.add(k)
+      renderBranches()
+    } else if (row.classList.contains('bref')) {
+      if (state.mode !== 'log') setMode('log').then(() => setLogRef(row.dataset.ref))
+      else setLogRef(row.dataset.ref)
+    }
+  }
 })
 $('#branches').addEventListener('contextmenu', e => {
   const row = e.target.closest('.bref')
