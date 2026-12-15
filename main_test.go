@@ -899,6 +899,29 @@ func TestConfigConcurrentPatchesFromTwoApps(t *testing.T) {
 	}
 }
 
+// Concurrent first runs must converge on one token: every process publishes by linking a
+// complete temp file and losers read the winner's token back, instead of create-empty-
+// then-write races leaving divergent unsaved tokens.
+func TestLoadTokenConcurrentFirstRunConverges(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	const n = 16
+	toks := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range toks {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); toks[i] = loadToken() }(i)
+	}
+	wg.Wait()
+	for i := 1; i < n; i++ {
+		if toks[i] != toks[0] {
+			t.Fatalf("first-run tokens diverge: %q vs %q", toks[0], toks[i])
+		}
+	}
+	if len(toks[0]) < 32 {
+		t.Errorf("token = %q, want at least 32 chars", toks[0])
+	}
+}
+
 func TestConfigLayoutSettings(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := newApp(t.TempDir(), 6030)

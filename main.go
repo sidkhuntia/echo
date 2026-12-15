@@ -750,6 +750,34 @@ func (a *App) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// probeInstance verifies that one port answers as an echo of this user — the discovery
+// credential plus a nonce, answered by the identity-bound proof — and returns its instance
+// report. It is the one-port form of instances()' scan, for servers on an explicit
+// out-of-range -port that the scan range never sees.
+func probeInstance(port int) (Instance, bool) {
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	nonce := randomNonce()
+	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/instance", nil)
+	if err != nil {
+		return Instance{}, false
+	}
+	req.Header.Set(discoveryHeader, discoveryFor(authToken))
+	req.Header.Set(nonceHeader, nonce)
+	res, err := client.Do(req)
+	if err != nil {
+		return Instance{}, false
+	}
+	defer res.Body.Close()
+	var in Instance
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&in) != nil {
+		return Instance{}, false
+	}
+	if in.Port != port || !verifyInstanceProof(in.Proof, nonce, in.Port, in.Root) {
+		return Instance{}, false
+	}
+	return in, true
+}
+
 // stopInstance asks the echo on a port to stop, and reports whether one was there to answer.
 func stopInstance(port int) bool {
 	// Its own transport, without pooled connections. A pooled one would be a keep-alive connection
@@ -759,21 +787,7 @@ func stopInstance(port int) bool {
 	// Probe first with the discovery credential: only a listener that proves knowledge of the
 	// shared token (the instance proof for our nonce) may receive the shutdown bearing the real
 	// token. Anything else on the port never sees it.
-	nonce := randomNonce()
-	probe, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/instance", nil)
-	if err != nil {
-		return false
-	}
-	probe.Header.Set(discoveryHeader, discoveryFor(authToken))
-	probe.Header.Set(nonceHeader, nonce)
-	pres, err := client.Do(probe)
-	if err != nil {
-		return false
-	}
-	var pin Instance
-	probeOK := pres.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(pres.Body, 1<<16)).Decode(&pin) == nil
-	pres.Body.Close()
-	if !probeOK || pin.Port != port || !verifyInstanceProof(pin.Proof, nonce, pin.Port, pin.Root) {
+	if _, ok := probeInstance(port); !ok {
 		return false
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/shutdown", strings.NewReader("{}"))
@@ -945,13 +959,27 @@ func loadToken() string {
 	}
 	tok := hex.EncodeToString(raw)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			_, _ = f.WriteString(tok + "\n")
-			f.Close()
-		} else if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
-			return strings.TrimSpace(string(b)) // another echo created it first
-		} else {
-			// An empty or truncated file would otherwise give every launch its own unsaved token.
+		// Publish atomically: write a complete temp file, then link it into place. The link
+		// either wins — our token, whole before the name ever appeared — or loses to a
+		// concurrent first run, whose token we read back. The old create-empty-then-write
+		// raced: a loser re-read the still-empty file, overwrote it with its own token,
+		// and the winner kept a different unsaved one, so two first-run processes ended
+		// up proof-invisible to each other.
+		if tmp, err := os.CreateTemp(filepath.Dir(path), ".token-*"); err == nil {
+			defer os.Remove(tmp.Name())
+			if _, werr := tmp.WriteString(tok + "\n"); werr == nil && tmp.Close() == nil && os.Link(tmp.Name(), path) == nil {
+				return tok
+			}
+			_ = tmp.Close() // already closed on the paths above; harmless
+			if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+				return strings.TrimSpace(string(b)) // the winner's token
+			}
+			// The existing file is empty or truncated (a crash before anyone published):
+			// replace it rather than leaving every launch with its own unsaved token.
+			_ = os.Remove(path)
+			if err := os.Link(tmp.Name(), path); err == nil {
+				return tok
+			}
 			_ = writeAtomic(path, []byte(tok+"\n"))
 		}
 	}

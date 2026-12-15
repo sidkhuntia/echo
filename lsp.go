@@ -246,7 +246,8 @@ type lspClient struct {
 
 type lspDoc struct {
 	version int
-	text    string
+	text    string // the last text the server acknowledged; empty until didOpen lands
+	opened  bool   // didOpen has been delivered successfully
 }
 
 type lspMessage struct {
@@ -266,6 +267,9 @@ type lspEntry struct {
 	at   time.Time
 	c    *lspClient
 	err  error
+	// cancel stops an in-progress start (its initialize call), so stopAll does not wait
+	// out the full start timeout for a server that is still coming up.
+	cancel context.CancelFunc
 }
 
 // lspManager starts servers on first use and keeps one per catalog entry.
@@ -352,10 +356,12 @@ func (m *lspManager) client(ctx context.Context, s lspServer) (*lspClient, error
 		}
 	}
 	if e == nil {
-		e = &lspEntry{done: make(chan struct{}), at: time.Now()}
+		startCtx, cancel := context.WithCancel(context.Background())
+		e = &lspEntry{done: make(chan struct{}), at: time.Now(), cancel: cancel}
 		m.entries[s.ID] = e
 		go func() {
-			c, err := startLSP(m.root, s)
+			defer cancel()
+			c, err := startLSP(startCtx, m.root, s)
 			m.mu.Lock()
 			closed := m.closed
 			m.mu.Unlock()
@@ -377,6 +383,9 @@ func (m *lspManager) client(ctx context.Context, s lspServer) (*lspClient, error
 }
 
 // stopAll ends every language server of this repository the way the protocol says to.
+// In-progress starts are cancelled first (otherwise stop waits out their initialize
+// timeout), and entries shut down in parallel: sequentially, one slow server after
+// another could hold echo's own shutdown open for tens of seconds.
 func (m *lspManager) stopAll() {
 	m.mu.Lock()
 	m.closed = true
@@ -384,14 +393,25 @@ func (m *lspManager) stopAll() {
 	m.entries = map[string]*lspEntry{}
 	m.mu.Unlock()
 	for _, e := range entries {
-		<-e.done
-		if e.c != nil {
-			e.c.shutdown()
+		if e.cancel != nil {
+			e.cancel()
 		}
 	}
+	var wg sync.WaitGroup
+	for _, e := range entries {
+		wg.Add(1)
+		go func(e *lspEntry) {
+			defer wg.Done()
+			<-e.done
+			if e.c != nil {
+				e.c.shutdown()
+			}
+		}(e)
+	}
+	wg.Wait()
 }
 
-func startLSP(root string, s lspServer) (*lspClient, error) {
+func startLSP(ctx context.Context, root string, s lspServer) (*lspClient, error) {
 	bin, ok := lookPath(s.Cmd[0])
 	if !ok {
 		return nil, fmt.Errorf("%s is not installed", s.Cmd[0])
@@ -444,7 +464,7 @@ func startLSP(root string, s lspServer) (*lspClient, error) {
 			},
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), lspStartTimeout)
+	ctx, cancel := context.WithTimeout(ctx, lspStartTimeout)
 	defer cancel()
 	res, err := c.call(ctx, "initialize", init)
 	if err != nil {
@@ -576,6 +596,11 @@ func (c *lspClient) call(ctx context.Context, method string, params any) (json.R
 // workDoneProgress/create): configuration gets empty sections, everything else null. Notifications
 // need no answer and are ignored.
 func (c *lspClient) read(r *bufio.Reader) {
+	// A framing error from a still-running server (garbage output, an oversized frame)
+	// ends this loop; without closing and killing here the client would look alive
+	// forever — dead never closes, waiters time out one by one, and the manager keeps
+	// reusing the zombie. close is idempotent and kill is harmless if already exited.
+	defer func() { c.close(); c.kill() }()
 	for {
 		body, err := readFrame(r)
 		if err != nil {
@@ -603,7 +628,12 @@ func (c *lspClient) read(r *bufio.Reader) {
 		}
 		c.mu.Lock()
 		if ch := c.pending[id]; ch != nil {
-			ch <- msg
+			// Non-blocking: a duplicate response must not wedge the reader while holding
+			// c.mu, which every call and close needs. The buffer holds the first reply.
+			select {
+			case ch <- msg:
+			default:
+			}
 		}
 		c.mu.Unlock()
 	}
@@ -680,19 +710,33 @@ func (c *lspClient) sync(uri, lang, text string) error {
 		c.docs[uri] = d
 	}
 	d.version++
-	d.text = text
 	v := d.version
+	opened := d.opened
 	c.mu.Unlock()
 	if err := c.closeAll(stale); err != nil {
 		return err
 	}
-	if v == 1 {
-		return c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": lang, "version": v, "text": text}})
+	// The document is recorded as synced only once the server has been told. Marking it
+	// first (the old order) left a failed notify permanently "sent", so tokens and
+	// definitions were computed against a stale or never-opened document; an unopened
+	// document retries as didOpen, an opened one as didChange, at a fresh version.
+	var err error
+	if !opened {
+		err = c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": uri, "languageId": lang, "version": v, "text": text}})
+	} else {
+		err = c.notify("textDocument/didChange", map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": v},
+			"contentChanges": []map[string]string{{"text": text}},
+		})
 	}
-	return c.notify("textDocument/didChange", map[string]any{
-		"textDocument":   map[string]any{"uri": uri, "version": v},
-		"contentChanges": []map[string]string{{"text": text}},
-	})
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	d.text = text
+	d.opened = true
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *lspClient) closeAll(uris []string) error {

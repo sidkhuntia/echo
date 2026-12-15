@@ -201,6 +201,21 @@ func resolveTarget(arg string, list []Instance) (Instance, error) {
 	return Instance{}, fmt.Errorf("no echo is running for %s (see: echo-desk ls)", root)
 }
 
+// resolveTargetLive is resolveTarget plus, for a numeric port the range scan did not see
+// (a server on an explicit out-of-range -port), a proof probe of that one port.
+func resolveTargetLive(arg string, list []Instance) (Instance, error) {
+	in, err := resolveTarget(arg, list)
+	if err == nil {
+		return in, nil
+	}
+	if n, nerr := strconv.Atoi(arg); nerr == nil {
+		if pin, ok := probeInstance(n); ok {
+			return pin, nil
+		}
+	}
+	return in, err
+}
+
 func openCmd(args []string, noOpen bool) error {
 	arg := ""
 	if len(args) > 0 {
@@ -210,7 +225,20 @@ func openCmd(args []string, noOpen bool) error {
 	if arg == "" && len(list) == 1 && runningFor(mustAbs("."), list) == 0 {
 		arg = strconv.Itoa(list[0].Port) // a single server is unambiguous
 	}
-	in, err := resolveTarget(arg, list)
+	// A path goes through locate(), as server startup does, so a repository a workspace
+	// serves opens at its /r/<id>/ page instead of the workspace overview.
+	if _, err := strconv.Atoi(arg); err != nil {
+		root := mustAbs(arg)
+		if port, sub := locate(root, list); port != 0 {
+			url := "http://127.0.0.1:" + strconv.Itoa(port) + sub + "?t=" + authToken
+			fmt.Println("echo", root, "at", url)
+			if noOpen {
+				return nil
+			}
+			return openBrowser(url)
+		}
+	}
+	in, err := resolveTargetLive(arg, list)
 	if err != nil {
 		return err
 	}
@@ -252,7 +280,7 @@ func stopCmd(args []string) error {
 	if len(args) > 0 {
 		arg = args[0]
 	}
-	in, err := resolveTarget(arg, list)
+	in, err := resolveTargetLive(arg, list)
 	if err != nil {
 		return err
 	}
