@@ -89,6 +89,7 @@ Use F12 or ⌘-click to jump to a definition and Control-minus to go back. Basic
 | `⌘K` / `⌘P` | Go to file (recent first) |
 | `⌘⇧P` | Command palette |
 | `j` `k` / `n` `p` | Next hunk / file in the review |
+| `↑` `↓` `↵` | Move and open in lists: History, the file tree, Changes, search results, branches and notes (`→`/`←` fold and unfold folders in the tree) |
 | `c` | Note on the hunk (or the lines you picked) |
 | `⌘⌥M` | Note on the selected lines in the editor |
 | `s` `u` | Stage (and move on) / unstage the file |
