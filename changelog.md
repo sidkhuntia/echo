@@ -8,6 +8,8 @@
   - GoReleaser's local hooks now run `go vet` before the tests, matching the CI gate a local snapshot previously skipped.
   - Tests: `parseSubmodules` (the untrimmed leading-space status of a clean submodule) and the `/api/submodules` route on a plain repository are now covered.
   - The Markdown sanitizer's XSS payload suite now actually runs in CI: under Node it borrows jsdom's DOM (a test-only devDependency; the binary is unchanged), instead of skipping forever. All 88 JS tests pass, none skipped.
+  - Keyboard and focus fixes. Settings is now a proper modal: Tab cycles inside it (including its selects), and closing it — backdrop, `⌘,`, or Esc — returns focus to the control that opened it. The arrow keys move across tab lists (Review/Editor/Log, panel tabs), as a mouse user already could. Tab now closes the Pull and Push menus and hands focus back to their buttons; Push reports `aria-expanded` like Pull, and both menus clamp to the viewport on both axes instead of overflowing the right or bottom edge at short windows. One duplicated `aria-pressed` write on the Blame toggle is gone.
+  - Safety: the publish toast's link (from Git's push output) only becomes a hyperlink, copy button or open button when it is http(s); anything else is shown as plain text. Markdown's `esc()` now matches the app's (escapes `'`, coerces non-strings).
 
 ## 0.13.0 (2026-12-13)
 

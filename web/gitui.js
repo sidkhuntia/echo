@@ -253,8 +253,8 @@ export async function togglePullMenu(open) {
     + '<button class="menu-item" data-pl="merge" role="menuitem" title="git pull --no-rebase">Pull with merge</button>'
     + (rs.length ? '<div class="menu-sep"></div>' + rs.map(r => `<button class="menu-item" data-fetch="${c().esc(r)}" role="menuitem">Fetch ${c().esc(r)} only</button>`).join('') : '')
   const r = c().$('#pull-more').getBoundingClientRect()
-  m.style.left = Math.max(8, r.right - m.offsetWidth) + 'px'
-  m.style.top = r.bottom + 4 + 'px'
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'
+  m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + 'px'
   m.querySelector('.menu-item').focus()
 }
 
@@ -282,4 +282,5 @@ export function init() {
     else c().gitAction({ action: 'pull', strategy: b.dataset.pl })
   })
   document.addEventListener('click', e => { if (!e.target.closest('#pull-menu, #pull-more')) togglePullMenu(false) })
+  c().$('#pull-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { togglePullMenu(false); c().$('#pull-more').focus({ preventScroll: true }) } })
 }

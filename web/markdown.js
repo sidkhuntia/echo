@@ -2,7 +2,7 @@
 // lists with tasks, quotes and alerts, tables, links, images, and raw HTML. Its output always
 // goes through sanitize(), so HTML in a README can lay things out but never run script.
 
-const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
 // slug makes GitHub-style heading anchors; ids get an "md-" prefix so they never collide with echo's own.
 export function slug(text) {

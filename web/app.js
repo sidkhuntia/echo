@@ -1492,7 +1492,6 @@ function renderEditor() {
   $('#file-more').hidden = !editing
   $('#blame-toggle').classList.toggle('on', state.blameGutter)
   $('#blame-toggle').setAttribute('aria-pressed', String(!!state.blameGutter))
-  $('#blame-toggle').setAttribute('aria-pressed', String(!!state.blameGutter))
   $('.stage').classList.toggle('blame-on', editing && state.blameGutter)
   if (editing) ensureBlame(tab)
   paintBlameGhost()
@@ -3292,11 +3291,14 @@ function renderHistoryCurrent() {
 let toastTimer = 0
 function showToast(title, link) {
   const t = $('#toast')
-  t.innerHTML = `<div class="toast-body"><b>${esc(title)}</b><a class="toast-url" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(link)}">${esc(link)}</a></div>`
-    + `<button class="btn quiet sm" data-toast="copy" title="Copy the pull request URL">Copy</button>`
-    + `<button class="btn quiet icon" data-toast="open" title="Open in a new tab"><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></button>`
+  // The link comes from Git's push output; only http(s) may become an href or a window.open target.
+  const safe = /^https?:\/\//i.test(String(link || ''))
+  const url = safe ? `<a class="toast-url" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(link)}">${esc(link)}</a>` : ''
+  t.innerHTML = `<div class="toast-body"><b>${esc(title)}</b>${url}</div>`
+    + (safe ? `<button class="btn quiet sm" data-toast="copy" title="Copy the pull request URL">Copy</button>`
+    + `<button class="btn quiet icon" data-toast="open" title="Open in a new tab"><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></button>` : '')
     + `<button class="btn quiet icon" data-toast="close" title="Dismiss">✕</button>`
-  t.dataset.link = link
+  t.dataset.link = safe ? link : ''
   t.hidden = false
   const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true }, 12000) }
   t.onmouseenter = () => clearTimeout(toastTimer)
@@ -3636,9 +3638,18 @@ async function saveSetting(patch) {
   try { await post('/api/config', patch); setStatus('Settings saved', 'ok') } catch (e) { setStatus(e.message, 'err') }
 }
 
+// The control that opened Settings; closing hands focus back to it, as the dialogs already do.
+let settingsReturn = null
+function closeSettings() {
+  $('#settings').hidden = true
+  const back = settingsReturn
+  settingsReturn = null
+  if (back?.isConnected) back.focus({ preventScroll: true })
+}
 function openSettings() {
   $('#help').hidden = true
   toggleThemes(false)
+  if ($('#settings').hidden) settingsReturn = document.activeElement
   $('#settings').hidden = false
   renderSettings()
   $('#settings .set-body').focus?.({ preventScroll: true })
@@ -4393,7 +4404,7 @@ document.querySelector('[data-open-settings]').onclick = openSettings
 let settingsDown = null // a drag that starts in the card and ends on the backdrop must not close it
 $('#settings').addEventListener('mousedown', e => { settingsDown = e.target })
 $('#settings').addEventListener('click', e => {
-  if ((e.target === $('#settings') && settingsDown === $('#settings')) || e.target.closest('[data-close]')) { $('#settings').hidden = true; return }
+  if ((e.target === $('#settings') && settingsDown === $('#settings')) || e.target.closest('[data-close]')) { closeSettings(); return }
   const t = e.target.closest('[data-theme-id]')
   if (t) { setTheme(t.dataset.themeId).then(renderSettings); renderSettings(); return }
   const nav = e.target.closest('.set-nav [data-pane]')
@@ -4553,11 +4564,12 @@ async function forcePush(lease) {
 function togglePushMenu(open) {
   const m = $('#push-menu')
   m.hidden = !open
+  $('#push-more').setAttribute('aria-expanded', String(open))
   if (!open) return
   m.innerHTML = G.pushMenuHTML()
   const r = $('#push-more').getBoundingClientRect()
-  m.style.left = Math.max(8, r.right - m.offsetWidth) + 'px'
-  m.style.top = r.bottom + 4 + 'px'
+  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'
+  m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + 'px'
   m.querySelector('.menu-item').focus()
 }
 $('#push-more').onclick = () => { togglePushMenu($('#push-menu').hidden) }
@@ -4569,6 +4581,7 @@ $('#push-menu').addEventListener('click', e => {
   else if (p) forcePush(p === 'lease')
 })
 document.addEventListener('click', e => { if (!e.target.closest('#push-menu, #push-more')) togglePushMenu(false) })
+$('#push-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { togglePushMenu(false); $('#push-more').focus({ preventScroll: true }) } })
 setInterval(renderTracking, 30000)
 $('#merge').onclick = () => G.integrate($('#branch-select').value, 'merge')
 $('#rebase').onclick = () => G.integrate($('#branch-select').value, 'rebase')
@@ -4620,9 +4633,20 @@ for (const id of ['#diff-from', '#diff-to', '#diff-commit']) $(id).addEventListe
 // Tab cycles through the open modal's controls instead of reaching the page behind it.
 function trapTab(e, sel) {
   e.preventDefault()
-  const items = [...document.querySelectorAll(sel + ' button, ' + sel + ' input')].filter(el => !el.disabled && !el.closest('[hidden]'))
+  const items = [...document.querySelectorAll(sel + ' button, ' + sel + ' input, ' + sel + ' select, ' + sel + ' textarea, ' + sel + ' a[href]')].filter(el => !el.disabled && !el.closest('[hidden]'))
   nextInDialog(items, document.activeElement, e.shiftKey)?.focus()
 }
+// Tab lists: the arrow keys move between tabs. Activation stays with Enter, Space and click,
+// because the tabs are buttons; this only gives keyboard users the way across that mouse users have.
+document.addEventListener('keydown', e => {
+  const tab = e.target.closest?.('[role="tab"]')
+  if (!tab || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
+  const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]:not(:disabled)')]
+  const i = tabs.indexOf(tab)
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  e.preventDefault()
+  tabs[j]?.focus()
+})
 function openHelp() { $('#help').hidden = false; $('#help [data-close]').focus() }
 $('#help-open').onclick = openHelp
 $('#help').onclick = e => { if (e.target === $('#help') || e.target.dataset.close !== undefined) $('#help').hidden = true }
@@ -4663,6 +4687,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Tab' && !$('#diagram').hidden) { trapTab(e, '#diagram'); return }
   if (e.key === 'Tab' && !$('#help').hidden) { trapTab(e, '#help'); return }
+  if (e.key === 'Tab' && !$('#settings').hidden) { trapTab(e, '#settings'); return }
   if (e.key === 'Escape' && !$('#file-menu').hidden) { e.preventDefault(); closeFileMenu(); return }
   // e.code, because ⌥N is a dead key on macOS. ⌘N itself belongs to the browser.
   if (mod(e) && e.altKey && e.code === 'KeyN') { e.preventDefault(); const d = state.selected || activeTab()?.path || ''; fileAction('create', d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : ''); return }
@@ -4694,7 +4719,7 @@ document.addEventListener('keydown', e => {
     else if (k === 'k' || k === 'p') { e.preventDefault(); openPalette() }
     else if (k === 'b') { e.preventDefault(); toggleTree() }
     else if (k === 'j') { e.preventDefault(); toggleGit() }
-    else if (e.key === ',') { e.preventDefault(); $('#settings').hidden ? openSettings() : ($('#settings').hidden = true) }
+    else if (e.key === ',') { e.preventDefault(); $('#settings').hidden ? openSettings() : closeSettings() }
     else if (k === 'd') { e.preventDefault(); setMode(state.mode === 'diff' ? 'file' : 'diff') }
     else if (k === 's') { e.preventDefault(); saveFile() }
     else if (k === 'v' && e.shiftKey && state.mode === 'file' && isMarkdown(activeTab()?.path || '')) { e.preventDefault(); setPreview(!activeTab().preview) }
@@ -4706,7 +4731,7 @@ document.addEventListener('keydown', e => {
   // Keys inside the branch popup and menu belong to their buttons (Enter activates the focused item).
   if (e.key !== 'Escape' && e.target.closest?.('#ref-menu, #branch-pop')) return
   if (e.key === 'Escape' && (!$('#ref-menu').hidden || !$('#branch-pop').hidden)) { e.preventDefault(); if (!$('#ref-menu').hidden) closeRefMenu(); else { toggleBranchPop(false); $('#branch').focus() } return }
-  if (e.key === 'Escape' && !$('#settings').hidden) { e.preventDefault(); $('#settings').hidden = true; if (typing(e)) e.target.blur(); return }
+  if (e.key === 'Escape' && !$('#settings').hidden) { e.preventDefault(); closeSettings(); return }
   if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && !typing(e)) {
     e.preventDefault()
     revealCanvas()
