@@ -33,11 +33,20 @@ function render() {
     : '<div class="faint tool-row">No submodules</div>'
   const reflog = data.reflog.map(r => `<div class="tool-row" data-hash="${e(r.hash)}"><span class="sub">${e(r.short)}</span><span class="nm" title="${e(r.subject)}">${e(r.subject)}</span><span class="sub">${e(ctx.ago(r.time))}</span>
       <button class="btn quiet sm" data-t="rbranch" title="Start a branch at this state">Branch</button><button class="btn quiet sm" data-t="rreset" title="Reset the current branch to this state">Reset…</button></div>`).join('') || '<div class="faint tool-row">Empty</div>'
-  box.innerHTML = `<div class="tool-form"><button class="btn sm" data-t="compare">Compare branches…</button></div>`
+  const html = `<div class="tool-form"><button class="btn sm" data-t="compare">Compare branches…</button></div>`
     + sec('remotes', 'Remotes', data.remotes.length, remotes)
     + sec('worktrees', 'Worktrees', data.worktrees.length, worktrees)
     + sec('submodules', 'Submodules', data.submodules.length, subs)
     + sec('reflog', 'Reflog', data.reflog.length, `<p class="faint note">Every place HEAD has been, including commits no branch points at. Recover lost work from here.</p>${reflog}`)
+  if (box.dataset.html === html) return
+  // The lists changed, so the forms rebuild; carry what was typed (and where focus was) across,
+  // so a ref move cannot erase a half-typed remote URL.
+  const vals = {}, active = document.activeElement?.dataset?.f
+  box.querySelectorAll('[data-f]').forEach(el => vals[el.dataset.f] = el.value)
+  box.dataset.html = html
+  box.innerHTML = html
+  for (const [k, v] of Object.entries(vals)) { const el = box.querySelector(`[data-f="${k}"]`); if (el) el.value = v }
+  if (active) box.querySelector(`[data-f="${active}"]`)?.focus({ preventScroll: true })
 }
 
 async function click(e) {

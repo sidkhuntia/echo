@@ -419,7 +419,9 @@ function renderQueue() {
     h += `<div class="group-label qgroup" data-sec="${g.sec}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${g.label}</span><span class="gacts">${bulk[g.sec]}</span><span class="gstat">${groupStat(rows, g.sec)}</span><span class="count">${rows.length}</span></div>`
     if (!closed) h += rows.map(c => row(c, g.sec)).join('')
   }
-  q.innerHTML = h || `<div class="empty">No changed path matches “${esc(filter)}”.</div>`
+  const html = h || `<div class="empty">No changed path matches “${esc(filter)}”.</div>`
+  // A status tick that changes nothing must not rebuild the rows under the pointer or keyboard.
+  if (q.dataset.html !== html) { q.dataset.html = html; q.innerHTML = html }
   markQueueCurrent()
 }
 
@@ -1609,10 +1611,15 @@ function renderPreview(tab) {
 // block shows a speech bubble in the margin that writes a note on those lines; a block that has a
 // note is tinted and keeps a bubble for each, which edits it. The notes are the same ones the editor
 // and the diff show, because they point at the same lines of the file.
+let mdResizeObs = null
 function initPreviewNotes(doc) {
   if (!doc || !doc.classList.contains('md-doc')) return
   doc.insertAdjacentHTML('beforeend', `<div class="md-marks"><div class="md-ns"></div><button class="md-add" type="button" hidden title="Add a note for the agent on this part" aria-label="Add a note for the agent on this part">${NOTE_ICON}</button></div>`)
-  new ResizeObserver(paintPreviewNotes).observe(doc)
+  // One observer for the session, moved to the newest preview: an observer per render leaked
+  // one (and its detached document) on every Markdown preview.
+  mdResizeObs ??= new ResizeObserver(paintPreviewNotes)
+  mdResizeObs.disconnect()
+  mdResizeObs.observe(doc)
   paintPreviewNotes()
 }
 
@@ -1634,18 +1641,25 @@ function paintPreviewNotes() {
   ns.innerHTML = h
 }
 
-let mdHover = null
+let mdHover = null, mdHoverRaf = 0, mdHoverEv = null
 $('#md').addEventListener('mousemove', e => {
-  const view = $('#md'), tab = view.shownTab, doc = view.querySelector('.md-doc'), add = doc?.querySelector('.md-add')
-  if (!add || !tab) return
-  // The block under the pointer: the smallest one whose rows contain it (a list item, not its list).
-  let best = null
-  for (const b of previewBlocks(doc)) if (e.clientY >= b.r.top && e.clientY < b.r.bottom && (!best || b.r.height < best.r.height)) best = b
-  // A block that has a note shows that note's bubble in the same place instead.
-  if (!best || R.notesIn(tab.path, best.range[0], best.range[1]).length) { add.hidden = true; mdHover = null; return }
-  mdHover = best.range
-  add.style.top = best.r.top - doc.getBoundingClientRect().top + 2 + 'px'
-  add.hidden = false
+  mdHoverEv = e
+  if (mdHoverRaf) return
+  // At most one scan per frame: previewBlocks measures every block, which a raw mousemove
+  // stream would otherwise redo for every pixel of pointer travel.
+  mdHoverRaf = requestAnimationFrame(() => {
+    mdHoverRaf = 0
+    const e = mdHoverEv, view = $('#md'), tab = view.shownTab, doc = view.querySelector('.md-doc'), add = doc?.querySelector('.md-add')
+    if (!add || !tab) return
+    // The block under the pointer: the smallest one whose rows contain it (a list item, not its list).
+    let best = null
+    for (const b of previewBlocks(doc)) if (e.clientY >= b.r.top && e.clientY < b.r.bottom && (!best || b.r.height < best.r.height)) best = b
+    // A block that has a note shows that note's bubble in the same place instead.
+    if (!best || R.notesIn(tab.path, best.range[0], best.range[1]).length) { add.hidden = true; mdHover = null; return }
+    mdHover = best.range
+    add.style.top = best.r.top - doc.getBoundingClientRect().top + 2 + 'px'
+    add.hidden = false
+  })
 })
 $('#md').addEventListener('mouseleave', () => { const add = $('#md .md-add'); if (add) add.hidden = true })
 $('#md').addEventListener('click', e => {
@@ -2426,14 +2440,18 @@ function renderGit() {
   // A picked branch that no longer exists falls back to HEAD, not to whichever option is first.
   const keep = (s.branches || []).includes($('#branch-select').value) ? $('#branch-select').value : s.branch
   const local = new Map((s.local || []).map(b => [b.name, b]))
-  $('#branch-select').innerHTML = (s.branches || []).map(b => `<option value="${esc(b)}" ${b === keep ? 'selected' : ''}>${esc(b)}${counts(local.get(b))}</option>`).join('')
+  const branchHTML = (s.branches || []).map(b => `<option value="${esc(b)}" ${b === keep ? 'selected' : ''}>${esc(b)}${counts(local.get(b))}</option>`).join('')
+  const bsel = $('#branch-select')
+  if (bsel.dataset.html !== branchHTML) { bsel.dataset.html = branchHTML; bsel.innerHTML = branchHTML }
   const staged = [...state.changes.values()].filter(c => c.staged).length
   $('#staged-count').textContent = staged ? `${staged} staged` : 'Nothing staged'
   renderCommit()
   const tr = s.tracking
   $('#sum-branch').innerHTML = `${esc(s.branch || '')}${tr && !tr.gone && (tr.ahead || tr.behind) ? ` <span class="track">${tr.behind ? `<span class="in">↓${tr.behind}</span>` : ''}${tr.ahead ? `<span class="out">↑${tr.ahead}</span>` : ''}</span>` : ''}`
   $('#sum-stash').textContent = (s.stashes || []).length || ''
-  $('#stashes').innerHTML = (s.stashes || []).map(x => `<div class="list-row"><span title="${esc(x.subject)}"><b>${esc(x.ref)}</b> ${esc(x.subject)}</span> <button class="btn sm quiet" data-act="show" data-ref="${esc(x.ref)}" title="See what is in this stash">Show</button><button class="btn sm" data-act="apply" data-ref="${esc(x.ref)}">Apply</button><button class="btn sm quiet" data-act="pop" data-ref="${esc(x.ref)}" title="Apply it and drop it">Pop</button><button class="btn sm quiet" data-act="stbranch" data-ref="${esc(x.ref)}" title="Make a branch from this stash">Branch</button><button class="btn sm quiet" data-act="drop" data-ref="${esc(x.ref)}" title="Drop this stash; its changes are only in the reflog afterwards">Drop</button></div>`).join('') || '<div class="list-row muted"><span>No stashes</span></div>'
+  const stashHTML = (s.stashes || []).map(x => `<div class="list-row"><span title="${esc(x.subject)}"><b>${esc(x.ref)}</b> ${esc(x.subject)}</span> <button class="btn sm quiet" data-act="show" data-ref="${esc(x.ref)}" title="See what is in this stash">Show</button><button class="btn sm" data-act="apply" data-ref="${esc(x.ref)}">Apply</button><button class="btn sm quiet" data-act="pop" data-ref="${esc(x.ref)}" title="Apply it and drop it">Pop</button><button class="btn sm quiet" data-act="stbranch" data-ref="${esc(x.ref)}" title="Make a branch from this stash">Branch</button><button class="btn sm quiet" data-act="drop" data-ref="${esc(x.ref)}" title="Drop this stash; its changes are only in the reflog afterwards">Drop</button></div>`).join('') || '<div class="list-row muted"><span>No stashes</span></div>'
+  const stashBox = $('#stashes')
+  if (stashBox.dataset.html !== stashHTML) { stashBox.dataset.html = stashHTML; stashBox.innerHTML = stashHTML }
   // History and the log reload only when HEAD or a ref moved; "contains" answers go stale at the same moment.
   const key = `${s.head || ''}:${s.refsSig || ''}`
   if (key !== state.refsKey) {
@@ -4297,17 +4315,24 @@ function lineIndexAt(tab, y) {
   for (let i = first; i < last; i++) if (y < lineTop(i + 1)) return Math.max(i, first)
   return -1
 }
+let edHoverRaf = 0, edHoverEv = null
 $('#editor').addEventListener('mousemove', e => {
-  const tab = activeTab(), ed = $('#editor')
-  if (state.mode !== 'file' || !tab || tab.binary || !ed.classList.contains('active')) return hideNoteHover()
-  const rect = ed.getBoundingClientRect(), gw = state.blameGutter ? 230 : 60
-  if (e.clientX - rect.left > gw) return hideNoteHover()
-  const i = lineIndexAt(tab, e.clientY - rect.top + ed.scrollTop)
-  if (i < 0 || i >= lineCount(tab) || R.noteLinesFor(tab.path).has(i + 1)) return hideNoteHover()
-  hoverLine = i + 1
-  noteHover.style.left = gw - 56 + 'px'
-  noteHover.style.top = lineTop(i) - ed.scrollTop + 2 + 'px'
-  noteHover.hidden = false
+  edHoverEv = e
+  if (edHoverRaf) return
+  // One hover computation per frame; the raw stream would rebuild the notes map per pixel.
+  edHoverRaf = requestAnimationFrame(() => {
+    edHoverRaf = 0
+    const e = edHoverEv, tab = activeTab(), ed = $('#editor')
+    if (state.mode !== 'file' || !tab || tab.binary || !ed.classList.contains('active')) return hideNoteHover()
+    const rect = ed.getBoundingClientRect(), gw = state.blameGutter ? 230 : 60
+    if (e.clientX - rect.left > gw) return hideNoteHover()
+    const i = lineIndexAt(tab, e.clientY - rect.top + ed.scrollTop)
+    if (i < 0 || i >= lineCount(tab) || R.noteLinesFor(tab.path).has(i + 1)) return hideNoteHover()
+    hoverLine = i + 1
+    noteHover.style.left = gw - 56 + 'px'
+    noteHover.style.top = lineTop(i) - ed.scrollTop + 2 + 'px'
+    noteHover.hidden = false
+  })
 })
 $('#editor').addEventListener('mouseleave', e => { if (e.relatedTarget !== noteHover) hideNoteHover() })
 noteHover.addEventListener('mouseleave', e => { if (e.relatedTarget !== $('#editor')) hideNoteHover() })

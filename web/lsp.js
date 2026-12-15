@@ -120,16 +120,22 @@ export function groupTokens(tokens, legend, modifiers) {
   return byLine
 }
 
-// alignLine says which line of the old text a line of the new text is, assuming one edit: lines
-// before the first change keep their index, lines after the last shift by the change in length.
-export function alignLine(oldLines, newLines, i) {
+// alignment measures the unchanged prefix and suffix of two texts and their length change.
+function alignment(oldLines, newLines) {
   let p = 0
   const max = Math.min(oldLines.length, newLines.length)
   while (p < max && oldLines[p] === newLines[p]) p++
   let s = 0
   while (s < max - p && oldLines[oldLines.length - 1 - s] === newLines[newLines.length - 1 - s]) s++
+  return { p, s, d: newLines.length - oldLines.length }
+}
+
+// alignLine says which line of the old text a line of the new text is, assuming one edit: lines
+// before the first change keep their index, lines after the last shift by the change in length.
+export function alignLine(oldLines, newLines, i) {
+  const { p, s, d } = alignment(oldLines, newLines)
   if (i < p) return i
-  if (i >= newLines.length - s) return i - (newLines.length - oldLines.length)
+  if (i >= newLines.length - s) return i - d
   return -1
 }
 
@@ -139,8 +145,13 @@ export function decorate(tab, i, html) {
   const s = tab.sem
   if (!s) return html
   if (!s.lines) s.lines = s.text.split('\n')
-  if (s.now !== tab.content) { s.now = tab.content; s.nowLines = tab.content.split('\n') }
-  const at = alignLine(s.lines, s.nowLines, i)
+  if (s.now !== tab.content) { s.now = tab.content; s.nowLines = tab.content.split('\n'); s.align = null }
+  // The prefix/suffix lengths do not depend on the line, so measure them once per text pair
+  // instead of rescanning both ends for every visible row on every paint. A fresh token
+  // answer replaces tab.sem wholesale, which clears this with it.
+  s.align ??= alignment(s.lines, s.nowLines)
+  const { p, s: suf, d } = s.align
+  const at = i < p ? i : i >= s.nowLines.length - suf ? i - d : -1
   if (at < 0 || s.lines[at] !== s.nowLines[i]) return html
   const r = s.byLine.get(at)
   return r ? overlay(html, r) : html

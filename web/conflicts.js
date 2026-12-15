@@ -14,6 +14,7 @@ const isBase = l => l.startsWith('|||||||') && BASE.test(l)
 
 // findConflicts returns every complete conflict block, with character offsets into text.
 export function findConflicts(text) {
+  if (!text.includes('<<<<<<<')) return [] // every block starts with one; skip the split and per-line regexes
   const out = []
   const lines = text.split('\n')
   let off = 0, cur = null, part = 'ours'
@@ -52,6 +53,7 @@ export function hasMarkers(text) {
 // It returns the zero-based line number of the start, or -1 when there is none.
 // A file can hold both complete conflicts and one incomplete tail.
 export function findIncomplete(text) {
+  if (!text.includes('<<<<<<<')) return -1
   const lines = text.split('\n')
   let open = -1, part = '', bad = -1
   lines.forEach((line, i) => {
