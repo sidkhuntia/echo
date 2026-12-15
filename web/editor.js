@@ -13,10 +13,16 @@ const tab = () => ctx.activeTab()
 const inEditor = () => ctx.state.mode === 'file' && ed().classList.contains('active') && !!tab()
 
 // ---------- settings ----------
-let cw = 0
+let cw = 0, padL = 0
 export function charW() {
   if (!cw) { const x = document.createElement('canvas').getContext('2d'); x.font = getComputedStyle(ed()).font; cw = x.measureText('0000000000').width / 10 }
   return cw
+}
+// The textarea's left padding is a stylesheet constant; reading it back through
+// getComputedStyle on every paint could force a style flush after the previous paint's writes.
+export function padLeft() {
+  if (!padL) padL = parseFloat(getComputedStyle(ed()).paddingLeft)
+  return padL
 }
 
 export function applySettings() {
@@ -25,7 +31,7 @@ export function applySettings() {
   const stage = ctx.$('.stage')
   stage.classList.toggle('ws-on', !!c.whitespace)
   stage.classList.toggle('mm-on', !!c.minimap)
-  cw = 0
+  cw = 0; padL = 0
   ctx.resetMetrics?.()
   paintTab()
   ctx.paintAll?.()
@@ -156,7 +162,7 @@ function paintRuler() {
   const el = ctx.$('#ruler'), col = cfg().ruler
   if (!el) return
   if (!col || !inEditor()) { el.hidden = true; return }
-  const left = parseFloat(getComputedStyle(ed()).paddingLeft) + col * charW() - ed().scrollLeft
+  const left = padLeft() + col * charW() - ed().scrollLeft
   el.style.left = left + 'px'
   el.hidden = false
 }
@@ -167,7 +173,7 @@ function paintGuides() {
   el.classList.toggle('active', on)
   if (!on) { el.innerHTML = ''; return }
   const unit = unitFor(t), cols = unit === '\t' ? (cfg().tabSize || t.detected?.size || 4) : unit.length
-  const lines = ctx.tabLines(t), [first, last] = rowsInView(), w = charW(), pad = parseFloat(getComputedStyle(ed()).paddingLeft)
+  const lines = ctx.tabLines(t), [first, last] = rowsInView(), w = charW(), pad = padLeft()
   const indentCols = l => { let n = 0; for (const ch of l) { if (ch === ' ') n++; else if (ch === '\t') n += cols; else break } return n }
   let html = ''
   for (let i = first; i < last; i++) {

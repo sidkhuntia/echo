@@ -3218,7 +3218,7 @@ async function ensureBlame(tab) {
   if (tab === activeTab()) { paintGutter(); paintBlameGhost() }
 }
 
-let charWidth = 0
+let charWidth = 0, edPadL = 0, edTabSize = 0
 function paintBlameGhost() {
   const g = $('#blame-ghost'), ed = $('#editor'), tab = activeTab()
   const b = state.mode === 'file' && blameInline() && ed.classList.contains('active') && freshBlame(tab)
@@ -3230,13 +3230,13 @@ function paintBlameGhost() {
   const top = lineTopAt(tab, line - 1) - ed.scrollTop
   if (!c || top < 0 || top > ed.clientHeight - LINE) { g.hidden = true; return }
   const start = text.lastIndexOf('\n', pos - 1) + 1, nl = text.indexOf('\n', pos)
-  const tw = parseInt(getComputedStyle(ed).tabSize, 10) || 4
+  const tw = edTabSize || (edTabSize = parseInt(getComputedStyle(ed).tabSize, 10) || 4)
   const cols = [...text.slice(start, nl < 0 ? undefined : nl)].reduce((n, ch) => ch === '\t' ? n + tw - n % tw : n + 1, 0)
   if (!charWidth) { const cx = document.createElement('canvas').getContext('2d'); cx.font = getComputedStyle(ed).font; charWidth = cx.measureText('0000000000').width / 10 }
   g.textContent = uncommitted(c) ? 'You · not committed yet' : `${c.author}, ${ago(c.time)} · ${c.summary}`
   // A wrapped line puts the caret somewhere inside the block, so its place is measured, not counted.
   const spot = state.wrap ? caretSpot(tab, line - 1, pos - start) : { x: cols * charWidth, y: 0 }
-  g.style.left = parseFloat(getComputedStyle(ed).paddingLeft) + spot.x + 36 - ed.scrollLeft + 'px'
+  g.style.left = (edPadL || (edPadL = parseFloat(getComputedStyle(ed).paddingLeft))) + spot.x + 36 - ed.scrollLeft + 'px'
   g.style.top = top + spot.y + 'px'
   g.hidden = false
 }
@@ -5045,7 +5045,7 @@ async function boot() {
   persistSession()
 }
 syncScopeInputs()
-Object.assign(ctx, { resetHere, noteLinesFor: R.noteLinesFor, currentPath, rerenderAll: () => { if (state.diffFiles.length) renderDiff() }, undoLastCommit, openPalette, reopenClosedTab, openFileHistory, closeTab, showFind, stepFind, renderTabs, openFile, searchRegex, revealMatch, closeFind, runSearch, visibleRange, lineTop, lineTopAt, tabLines, lineCount, find, hunkLabel, placeCaret, renderEditor, paintAll: () => { paintGutter(); paintSyntax(); paintFind(); paintPreviewNotes() }, resetMetrics: () => { charWidth = 0; wrap.tab = null }, onConfig: () => { Ed.applySettings(); TD.applyTabOrder(); applyWsBar() }, rebaseUI, compareUI, showCommitDiff, startCompare, setRangeDots, setMode, setLogRef, setInspector, toggleGit, setRail, saveFile, setPreview, state, $, api, post, ask, setStatus, scope, gitAction, copyText, goHunk, goTo, rerenderFile, esc, plural, ago, basename, dirname, openFile, refreshAll, activeTab, loadDiff, renderDiff })
+Object.assign(ctx, { resetHere, noteLinesFor: R.noteLinesFor, currentPath, rerenderAll: () => { if (state.diffFiles.length) renderDiff() }, undoLastCommit, openPalette, reopenClosedTab, openFileHistory, closeTab, showFind, stepFind, renderTabs, openFile, searchRegex, revealMatch, closeFind, runSearch, visibleRange, lineTop, lineTopAt, tabLines, lineCount, find, hunkLabel, placeCaret, renderEditor, paintAll: () => { paintGutter(); paintSyntax(); paintFind(); paintPreviewNotes() }, resetMetrics: () => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null }, onConfig: () => { Ed.applySettings(); TD.applyTabOrder(); applyWsBar() }, rebaseUI, compareUI, showCommitDiff, startCompare, setRangeDots, setMode, setLogRef, setInspector, toggleGit, setRail, saveFile, setPreview, state, $, api, post, ask, setStatus, scope, gitAction, copyText, goHunk, goTo, rerenderFile, esc, plural, ago, basename, dirname, openFile, refreshAll, activeTab, loadDiff, renderDiff })
 R.initReview()
 Ops.initOps()
 Pv.initPreview()
@@ -5065,7 +5065,7 @@ document.querySelectorAll('[role=tab]').forEach(b => {
 })
 // Geist Mono can arrive after the first paint; the editor's measured character width and wrap
 // heights belong to whichever font was showing, so they are measured again once it is in.
-document.fonts?.ready.then(() => { charWidth = 0; wrap.tab = null; if (state.mode === 'file') renderEditor() })
+document.fonts?.ready.then(() => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null; if (state.mode === 'file') renderEditor() })
 if (BASE) startWsBar()
 const events = new EventSource(withBase('/api/stream'))
 // After a lost connection the server may have restarted with new history; forget the refs key so the

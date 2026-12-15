@@ -196,10 +196,12 @@ export function paint() {
   if (!extras.length || !t || ctx.state.mode !== 'file') { el.classList.remove('active'); el.innerHTML = ''; return }
   const e = ed(), lines = ctx.tabLines(t), [first, last] = ctx.visibleRange(t)
   let h = '', off = 0
-  const starts = []
-  for (const l of lines) { starts.push(off); off += l.length + 1 }
+  // Only the visible lines are painted, so their offsets start from a length sum up to the
+  // first of them instead of an offset array for the whole file on every paint.
+  for (let i = 0; i < first; i++) off += lines[i].length + 1
   for (let i = first; i < last; i++) {
-    const ls = starts[i], le = ls + lines[i].length
+    const ls = off, le = ls + lines[i].length
+    off = le + 1
     const segs = []
     for (const r of extras) {
       if (r.e < ls || r.s > le) continue
