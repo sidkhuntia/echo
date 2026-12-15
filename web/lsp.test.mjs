@@ -5,7 +5,7 @@
 // install commands reach the Copy button byte for byte.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fileLine, groupFor, groupServers, listHTML, outcome, position, offsetOf, serverHTML, stateView } from './lsp.js'
+import { alignLine, decorate, fileLine, groupFor, groupServers, listHTML, outcome, position, offsetOf, serverHTML, stateView } from './lsp.js'
 
 const srv = (over = {}) => ({ id: 'gopls', title: 'gopls', group: 'Go', command: 'gopls', extensions: ['.go'], state: 'missing', active: false, colors: false, ...over })
 const install = [
@@ -97,6 +97,25 @@ test('a recheck says what happened', () => {
   assert.deepEqual(outcome(srv({ state: 'failed', message: 'gopls did not start: it broke' })), { tone: 'err', text: 'gopls did not start: it broke' })
   assert.deepEqual(outcome(srv(), ['/a', '/b']), { tone: 'warn', text: 'gopls is still not installed. echo searched 2 folders, listed under Where echo looks.' })
   assert.equal(outcome(undefined).text, '')
+})
+
+test('alignLine maps lines across a single edit', () => {
+  const old = ['a', 'b', 'c', 'd']
+  assert.equal(alignLine(old, ['a', 'b', 'c', 'd'], 2), 2)
+  assert.equal(alignLine(old, ['x', 'a', 'b', 'c', 'd'], 3), 2, 'inserted line above shifts later lines')
+  assert.equal(alignLine(old, ['a', 'c', 'd'], 1), 2, 'deleted line above shifts later lines')
+  assert.equal(alignLine(old, ['a', 'B', 'c', 'd'], 1), -1, 'the changed line has no counterpart')
+  assert.equal(alignLine(old, ['a', 'B', 'c', 'd'], 2), 2)
+})
+
+test('decorate overlays tokens on their line and follows edits above it', () => {
+  const tab = { content: 'one\ntwo\nthree', sem: { text: 'one\ntwo\nthree', byLine: new Map([[1, [{ start: 0, end: 3, cls: 'sem-type' }]]]) } }
+  assert.equal(decorate(tab, 1, 'two'), '<span class="sem-type">two</span>')
+  assert.equal(decorate(tab, 0, 'one'), 'one', 'a line without tokens is untouched')
+  tab.content = 'zero\none\ntwo\nthree'
+  assert.equal(decorate(tab, 2, 'two'), '<span class="sem-type">two</span>', 'an inserted line above shifts the token line')
+  tab.content = 'zero\none\nTWO\nthree'
+  assert.equal(decorate(tab, 2, 'TWO'), 'TWO', 'a changed line is never colored from stale tokens')
 })
 
 test('positions round trip through UTF-16 offsets', () => {
