@@ -7,6 +7,7 @@
   - `install.sh` checks for `curl`/`tar` up front, enforces HTTPS on the latest-release lookup too, validates an explicit `VERSION=` instead of failing with a confusing 404, and prefers `sha256sum` over `shasum` where both exist. CI syntax-checks the script with `sh -n`.
   - GoReleaser's local hooks now run `go vet` before the tests, matching the CI gate a local snapshot previously skipped.
   - Tests: `parseSubmodules` (the untrimmed leading-space status of a clean submodule) and the `/api/submodules` route on a plain repository are now covered.
+  - The Markdown sanitizer's XSS payload suite now actually runs in CI: under Node it borrows jsdom's DOM (a test-only devDependency; the binary is unchanged), instead of skipping forever. All 88 JS tests pass, none skipped.
 
 ## 0.13.0 (2026-12-13)
 

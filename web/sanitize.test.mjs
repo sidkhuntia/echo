@@ -1,5 +1,6 @@
-// sanitize() parses HTML with the browser's DOMParser, so these checks need a browser. Under Node they
-// are skipped; to run them, open echo in a browser and run in its console:
+// sanitize() parses HTML with the browser's DOMParser. Under Node the test borrows jsdom's DOM
+// (a devDependency, loaded only here) so the payload suite gates CI instead of always skipping;
+// without it the test skips. In a browser it can also run by hand in echo's console:
 //   const t = await import('/sanitize.test.mjs'); t.check(await import('/markdown.js'))
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,6 +27,13 @@ export function check({ sanitize, renderMarkdown }) {
   return bad
 }
 
-test('sanitize removes script, handlers, javascript: links and friends', { skip: typeof DOMParser === 'undefined' && 'needs a browser DOM' }, async () => {
+test('sanitize removes script, handlers, javascript: links and friends', async t => {
+  if (typeof DOMParser === 'undefined') {
+    const { JSDOM } = await import('jsdom').catch(() => ({}))
+    if (!JSDOM) return t.skip('needs a browser DOM (npm ci, or open echo and use the console snippet above)')
+    const { window } = new JSDOM('<!doctype html><body></body>')
+    globalThis.DOMParser = window.DOMParser
+    globalThis.document = window.document
+  }
   assert.deepEqual(check(await import('./markdown.js')), [])
 })

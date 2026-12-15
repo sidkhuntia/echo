@@ -114,6 +114,7 @@ echo only listens on `127.0.0.1`, refuses requests with a foreign Host or Origin
 gofmt -w *.go
 go vet ./...
 go test -race ./...
+npm ci            # once: jsdom, the test-only DOM for web/sanitize.test.mjs
 node --test web/*.test.mjs
 ```
 

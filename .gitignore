@@ -1,6 +1,9 @@
 # Local build output
 echo
 
+# Test-only DOM shim (npm ci); never shipped in the binary
+node_modules/
+
 # Editor and OS state
 .vscode/
 .DS_Store
