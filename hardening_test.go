@@ -343,3 +343,24 @@ func TestStatusDoesNotReadThroughSymlinks(t *testing.T) {
 		t.Error("sig(ok.txt) failed for a file inside the repository")
 	}
 }
+
+// A repository root that exists but cannot be resolved (here a symlink loop) must fail
+// closed: previously withinRoot allowed everything when EvalSymlinks(root) failed.
+func TestWithinRootFailsClosedOnLoopRoot(t *testing.T) {
+	loop := filepath.Join(t.TempDir(), "loop")
+	if err := os.Symlink(loop, loop); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	a := &App{root: loop}
+	if _, err := a.safePath("x.txt"); err == nil {
+		t.Error("safePath under a symlink-loop root must fail closed")
+	}
+	if _, err := a.safeContent("x.txt"); err == nil {
+		t.Error("safeContent under a symlink-loop root must fail closed")
+	}
+	// A root that does not exist at all (bare Apps in unit tests) keeps the permissive path.
+	bare := &App{root: "/nonexistent-echo-root"}
+	if _, err := bare.safePath("x.txt"); err != nil {
+		t.Errorf("safePath with a nonexistent test root: %v", err)
+	}
+}

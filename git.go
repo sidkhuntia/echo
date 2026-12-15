@@ -300,6 +300,10 @@ func (a *App) hasHead() bool {
 }
 
 func (a *App) handleGit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
 	var req gitRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -745,7 +749,7 @@ func (a *App) handleDiff(w http.ResponseWriter, r *http.Request) {
 		context = "--unified=" + strconv.Itoa(n)
 	}
 	// Explicit prefixes: diff.mnemonicPrefix or diff.noprefix in the user's config would break the parser.
-	flags := []string{"--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", renames, context}
+	flags := []string{"--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", renames, context}
 	if q.Get("ignoreWhitespace") == "1" {
 		flags = append(flags, "--ignore-all-space")
 	}
@@ -1207,7 +1211,7 @@ func (a *App) untrackedDiff(ctx context.Context, only string) string {
 		if j.size > maxUntrackedDiff {
 			return fmt.Sprintf("diff --git a/%s b/%s\nnew file mode 100644\necho: %d bytes, too large to diff\n", j.rel, j.rel, j.size)
 		}
-		d, _ := a.gitContext(ctx, append(funcnameArgs(), "diff", "--no-index", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--", "/dev/null", j.rel)...)
+		d, _ := a.gitContext(ctx, append(funcnameArgs(), "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--", "/dev/null", j.rel)...)
 		return d
 	}
 
@@ -1529,7 +1533,9 @@ func (a *App) relation(from string) (Relation, error) {
 	if _, err := a.git("rev-parse", "--verify", "--quiet", from+"^{commit}"); err != nil {
 		return rel, fmt.Errorf("%s is not a branch or commit", from)
 	}
-	rel.Branch = strings.TrimSpace(firstOut(a.git("branch", "--show-current")))
+	if out, err := a.git("branch", "--show-current"); err == nil {
+		rel.Branch = strings.TrimSpace(out)
+	}
 	counts, err := a.git("rev-list", "--left-right", "--count", "HEAD..."+from)
 	if err != nil {
 		return rel, err
@@ -1556,8 +1562,6 @@ func (a *App) relation(from string) (Relation, error) {
 	}
 	return rel, nil
 }
-
-func firstOut(s string, _ error) string { return s }
 
 func (a *App) handleRelation(w http.ResponseWriter, r *http.Request) {
 	rel, err := a.relation(r.URL.Query().Get("from"))

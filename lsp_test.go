@@ -23,6 +23,17 @@ func TestAbsoluteTokens(t *testing.T) {
 	}
 }
 
+func TestReadFrameRejectsOversized(t *testing.T) {
+	r := bufio.NewReader(strings.NewReader("Content-Length: 999999999\r\n\r\n{}"))
+	if _, err := readFrame(r); err == nil {
+		t.Error("an oversized Content-Length must be rejected, not allocated")
+	}
+	r = bufio.NewReader(strings.NewReader(strings.Repeat("X", 2<<20)))
+	if _, err := readFrame(r); err == nil {
+		t.Error("an unterminated oversized header must be rejected")
+	}
+}
+
 func TestReadFrame(t *testing.T) {
 	r := bufio.NewReader(strings.NewReader("Content-Length: 7\r\nContent-Type: x\r\n\r\n{\"a\":1}Content-Length: 2\r\n\r\n{}"))
 	for _, want := range []string{`{"a":1}`, `{}`} {

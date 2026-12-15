@@ -594,24 +594,39 @@ func (c *lspClient) read(r *bufio.Reader) {
 	}
 }
 
-// readFrame reads one Content-Length framed message.
+// readFrame reads one Content-Length framed message. Both the header and the frame are
+// capped: the length comes from the server, and a garbage-spouting one must not be able to
+// make echo allocate unboundedly (the reader's dead-server handling takes over on error).
+const (
+	maxFrameBytes  = 64 << 20
+	maxHeaderBytes = 1 << 20
+)
+
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	n := -1
+	left := maxHeaderBytes
 	for {
-		line, err := r.ReadString('\n')
+		line, err := r.ReadSlice('\n')
 		if err != nil {
 			return nil, err
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
+		left -= len(line)
+		if left < 0 {
+			return nil, errors.New("oversized frame header")
+		}
+		s := strings.TrimSpace(string(line))
+		if s == "" {
 			break
 		}
-		if k, v, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
+		if k, v, ok := strings.Cut(s, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
 			n, _ = strconv.Atoi(strings.TrimSpace(v))
 		}
 	}
 	if n < 0 {
 		return nil, errors.New("missing Content-Length")
+	}
+	if n > maxFrameBytes {
+		return nil, errors.New("oversized frame")
 	}
 	body := make([]byte, n)
 	_, err := io.ReadFull(r, body)

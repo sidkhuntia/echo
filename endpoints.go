@@ -219,9 +219,9 @@ func (a *App) handleStashShow(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, err)
 		return
 	}
-	out, err := a.git("stash", "show", "-p", "--include-untracked", "--no-color", "--no-ext-diff", ref)
+	out, err := a.git("stash", "show", "-p", "--include-untracked", "--no-color", "--no-ext-diff", "--no-textconv", ref)
 	if err != nil {
-		out, err = a.git("stash", "show", "-p", "--no-color", "--no-ext-diff", ref)
+		out, err = a.git("stash", "show", "-p", "--no-color", "--no-ext-diff", "--no-textconv", ref)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -256,6 +256,21 @@ func (a *App) handleTemplate(w http.ResponseWriter, r *http.Request) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(a.root, p)
 	}
+	// A template named by this repository's own config must live inside the repository: a
+	// supplied folder's .git/config is not the user's config, and following it would read
+	// arbitrary paths. A template from the global or system config stays readable — that is
+	// the user's own configuration pointing at their own file.
+	if local, _ := a.git("config", "--local", "--get", "--path", "commit.template"); strings.TrimSpace(local) != "" {
+		rel, rerr := filepath.Rel(a.root, filepath.Clean(p))
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			writeJSON(w, map[string]string{"template": ""})
+			return
+		}
+		if _, err := a.safeContent(rel); err != nil {
+			writeJSON(w, map[string]string{"template": ""})
+			return
+		}
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		writeJSON(w, map[string]string{"template": ""})
@@ -289,6 +304,10 @@ func (a *App) handleJSONStore(w http.ResponseWriter, r *http.Request, kind strin
 		_, _ = w.Write(b)
 		return
 	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "GET or POST only", http.StatusMethodNotAllowed)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxState+1))
 	if err != nil || len(body) > maxState {
 		http.Error(w, "document is too large", http.StatusRequestEntityTooLarge)
@@ -314,6 +333,10 @@ var editorCommands = map[string]string{"code": "code", "cursor": "cursor", "zed"
 // handleOpen opens a file in the system's default app or a known editor, or reveals it in the file
 // manager. The editor is a name from a fixed list, never a command line from the page.
 func (a *App) handleOpen(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
 	var req struct {
 		Path   string `json:"path"`
 		Line   int    `json:"line"`

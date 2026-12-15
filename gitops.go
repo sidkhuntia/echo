@@ -283,7 +283,13 @@ func (a *App) addToGitignore(paths []string) (string, error) {
 	if len(paths) == 0 {
 		return "", errors.New("paths required")
 	}
-	file := filepath.Join(a.root, ".gitignore")
+	// Through safeContent, like every other write: a .gitignore symlinked outside the
+	// repository (a committed link in a clone) must not become a write outside it. A symlink
+	// to a file inside the repository keeps working.
+	file, err := a.safeContent(".gitignore")
+	if err != nil {
+		return "", err
+	}
 	// A missing .gitignore is started fresh; any other read error must stop the write, or the
 	// patterns already there would be lost.
 	existing, err := os.ReadFile(file)

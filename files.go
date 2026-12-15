@@ -778,6 +778,13 @@ func (a *App) safeContent(rel string) (string, error) {
 func (a *App) withinRoot(p string) error {
 	root, err := filepath.EvalSymlinks(a.root)
 	if err != nil {
+		// Fail closed when the root exists but cannot be resolved (a symlink loop, a dangling
+		// root): nothing under it can be shown to stay inside. A root that does not exist at
+		// all keeps the permissive path unit tests with bare Apps rely on; a served root
+		// always exists (main stats it before starting).
+		if _, lerr := os.Lstat(a.root); lerr == nil {
+			return errors.New("cannot resolve repository root")
+		}
 		return nil
 	}
 	for q := p; ; q = filepath.Dir(q) {

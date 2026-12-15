@@ -14,6 +14,12 @@
   - Performance while reading: the Markdown preview no longer leaks a `ResizeObserver` per render (one session observer, moved to the newest preview); the note-hover handlers in the preview and editor run at most once per frame instead of measuring on every mousemove pixel; semantic-color alignment measures a text pair once instead of rescanning both ends for every visible line; and the conflict-marker scan skips files that contain no `<<<<<<<` at all.
   - History and the side log's commit rows are keyboard rows now: one Tab stop with a roving tabindex, `↑`/`↓` (and `Home`/`End`) move between commits, and `Enter` or Space expands the focused one — the full Log already worked this way; the History tab could not be operated by keyboard at all. Focus stays on the same commit across the re-render an expansion causes, and the `?` card says so.
   - The branch popover is a combobox like the repository switcher: `↑`/`↓` move the highlight across every matching branch, remote and tag (previously Enter only worked when exactly one row matched), the highlighted row is exposed with `aria-activedescendant`, and typing a new filter returns the highlight to the first match.
+- **Security: browsing a supplied folder executes and writes nothing outside it.**
+  - Every patch diff (review, untracked files, stash show) now passes `--no-textconv` beside `--no-ext-diff`: a repository config's `diff.<driver>.textconv` command no longer runs just because its diff was viewed. Regression-tested with a marker script.
+  - The **Ignore** action writes `.gitignore` through `safeContent` like every other write: a `.gitignore` symlinked outside the repository (reachable from a plain clone) is refused instead of appended to.
+  - A `commit.template` set in the repository's local config must now live inside the repository to be read; templates from your global/system config — your own files — are unaffected.
+  - `withinRoot` fails closed when the repository root exists but cannot be resolved (symlink loop), instead of allowing everything.
+  - Mutating handlers (`/api/git`, `/api/open`, the review/drafts stores) accept POST only (405 otherwise), the request-body cap now applies to every method, and language-server frames are size-capped so a misbehaving server cannot force an unbounded allocation.
 
 ## 0.13.0 (2026-12-13)
 

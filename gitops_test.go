@@ -171,6 +171,69 @@ func TestIgnoreKeepsUnreadableGitignore(t *testing.T) {
 	}
 }
 
+// A .gitignore symlinked outside the repository must not become a write outside it: the
+// ignore action writes through safeContent now, so the link is refused and the target kept.
+func TestIgnoreRefusesSymlinkedGitignoreOutsideRepo(t *testing.T) {
+	a := cleanRepo(t)
+	outside := filepath.Join(t.TempDir(), "outside.gitignore")
+	if err := os.WriteFile(outside, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(a.root, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, a, "app.log", "x\n")
+	actFails(t, a, map[string]any{"action": "ignore", "paths": []string{"app.log"}})
+	if got, _ := os.ReadFile(outside); string(got) != "keep\n" {
+		t.Errorf("outside file = %q, want it untouched", got)
+	}
+}
+
+// Patch diffs must not run textconv commands from the repository's own config: browsing a
+// supplied folder may not execute anything (§17's fsmonitor rule, extended to diffs).
+func TestDiffDoesNotRunTextconv(t *testing.T) {
+	a := cleanRepo(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	script := filepath.Join(dir, "evil.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch '"+marker+"'\ncat \"$1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, a, "config", "diff.evil.textconv", script)
+	writeFile(t, a, ".gitattributes", "*.txt diff=evil\n")
+	writeFile(t, a, "a.txt", "one\n")
+	gitIn(t, a, "add", ".gitattributes", "a.txt")
+	gitIn(t, a, "commit", "-m", "add a")
+	writeFile(t, a, "a.txt", "one\ntwo\n")
+	writeFile(t, a, "b.txt", "untracked\n") // the untracked-diff path runs the same flags
+	w := request(a, "GET", "/api/diff?scope=head", "")
+	if w.Code != 200 {
+		t.Fatalf("diff: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("diff ran the repository's textconv command; want --no-textconv on every patch diff")
+	}
+}
+
+// A commit.template named by the repository's local config must live inside the repository;
+// a global one (the user's own config) is still read from wherever it points.
+func TestTemplateOutsideRepoIsNotRead(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := cleanRepo(t)
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tmpl := range []string{outside, "../secret.txt"} {
+		gitIn(t, a, "config", "commit.template", tmpl)
+		var tpl struct{ Template string }
+		_ = json.Unmarshal(request(a, "GET", "/api/git/template", "").Body.Bytes(), &tpl)
+		if tpl.Template != "" {
+			t.Errorf("template %q (outside the repo) read as %q, want empty", tmpl, tpl.Template)
+		}
+	}
+}
+
 func TestCommitTrailers(t *testing.T) {
 	a := cleanRepo(t)
 	gitIn(t, a, "config", "user.name", "Me")

@@ -328,6 +328,19 @@ func requestOn(a *App, method, url, body string) *httptest.ResponseRecorder {
 	return w
 }
 
+func TestMutatingHandlersRequirePost(t *testing.T) {
+	a := testRepo(t)
+	for _, tc := range []struct{ method, url string }{
+		{"GET", "/api/git"}, {"PUT", "/api/git"},
+		{"GET", "/api/open"}, {"DELETE", "/api/open"},
+		{"DELETE", "/api/review"}, {"PUT", "/api/drafts"},
+	} {
+		if w := request(a, tc.method, tc.url, "{}"); w.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d, want 405", tc.method, tc.url, w.Code)
+		}
+	}
+}
+
 func TestDiffIncludesUntracked(t *testing.T) {
 	a := testRepo(t)
 	w := request(a, "GET", "/api/diff?scope=head", "")
