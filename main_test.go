@@ -936,8 +936,9 @@ func TestInstances(t *testing.T) {
 
 // The sibling scan must never send the full token to a port: a listener that is not echo
 // harvests only the derived discovery credential, its spoofed instance report is rejected
-// for lack of a proof, and stopInstance refuses to send it the shutdown (which carries the
-// real token only after the probe proof verifies).
+// (a relayed proof minted for another echo's port+root does not verify for the claimed
+// identity), and stopInstance refuses to send it the shutdown (which carries the real
+// token only after the probe proof verifies).
 func TestInstancesNeverSendTokenAndRejectSpoofs(t *testing.T) {
 	old := authToken
 	authToken = strings.Repeat("a", 64)
@@ -959,7 +960,11 @@ func TestInstancesNeverSendTokenAndRejectSpoofs(t *testing.T) {
 			sawDiscovery = v
 		}
 		mu.Unlock()
-		writeJSON(w, Instance{Root: "/fake", Port: port})
+		// Relay simulation: answer with a genuine proof — but one minted for a different
+		// echo's identity (its port and root), as a relay to a real echo would produce.
+		// The proof binds the identity it was minted for, so it must not verify here.
+		proof := instanceProofFor(authToken, r.Header.Get(nonceHeader), port+1, "/victim/repo")
+		writeJSON(w, Instance{Root: "/fake", Port: port, Proof: proof})
 	})}
 	go srv.Serve(ln)
 	defer srv.Close()

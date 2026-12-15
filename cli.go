@@ -383,7 +383,9 @@ func updateCmd() error {
 		return fmt.Errorf("update failed: %w", err)
 	}
 	if n := len(instances()); n > 0 {
-		fmt.Printf("%d running server(s) keep the old version until restarted: echo-desk stop --all\n", n)
+		// Servers from before the proof-based discovery are invisible to this binary's
+		// scan (and unstoppable by it) until restarted, so do not promise stop --all here.
+		fmt.Printf("%d running server(s) keep the old version until restarted. Servers from the previous version do not answer this version's checks; stop those in their terminals.\n", n)
 	}
 	return nil
 }

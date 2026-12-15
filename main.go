@@ -411,7 +411,7 @@ func instances() []Instance {
 			defer res.Body.Close()
 			var in Instance
 			// Anything else listening on the port fails this check and is ignored.
-			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&in) == nil && in.Root != "" && in.Port == p && verifyInstanceProof(in.Proof, nonce) {
+			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&in) == nil && in.Root != "" && in.Port == p && verifyInstanceProof(in.Proof, nonce, in.Port, in.Root) {
 				found[p-firstPort] = &in
 			}
 		}(p)
@@ -680,7 +680,7 @@ func validateConfig(c Config) error {
 func (a *App) handleInstance(w http.ResponseWriter, r *http.Request) {
 	in := Instance{Root: a.root, Port: a.port}
 	if nonce := r.Header.Get(nonceHeader); nonce != "" && a.token != "" {
-		in.Proof = instanceProofFor(a.token, nonce)
+		in.Proof = instanceProofFor(a.token, nonce, a.port, a.root)
 	}
 	if a.ws != nil {
 		in.Repos, in.Changes, in.Details = a.ws.instanceInfo()
@@ -772,7 +772,7 @@ func stopInstance(port int) bool {
 	var pin Instance
 	probeOK := pres.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(pres.Body, 1<<16)).Decode(&pin) == nil
 	pres.Body.Close()
-	if !probeOK || !verifyInstanceProof(pin.Proof, nonce) {
+	if !probeOK || pin.Port != port || !verifyInstanceProof(pin.Proof, nonce, pin.Port, pin.Root) {
 		return false
 	}
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/shutdown", strings.NewReader("{}"))
@@ -970,9 +970,14 @@ func discoveryFor(token string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func instanceProofFor(token, nonce string) string {
+// instanceProofFor binds the proof to the claimed identity (port and root): a proof relayed
+// from a genuine echo elsewhere proves that echo, not the listener returning it — its port
+// and root differ, so the MAC does not verify for the claimed identity and the reply (or a
+// stop probe) is rejected. Without the binding, a listener could relay a scan's nonce to a
+// real echo, copy its proof, and harvest the token stopInstance then sends it.
+func instanceProofFor(token, nonce string, port int, root string) string {
 	mac := hmac.New(sha256.New, []byte(token))
-	mac.Write([]byte("echo-instance-proof-v1:" + nonce))
+	mac.Write([]byte("echo-instance-proof-v1:" + nonce + ":" + strconv.Itoa(port) + ":" + root))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -985,16 +990,16 @@ func randomNonce() string {
 }
 
 // verifyInstanceProof reports whether an instance reply proved knowledge of this user's
-// token for this scan's nonce. With no token set (unit tests) there is nothing to verify
-// against and every reply passes, as before.
-func verifyInstanceProof(proof, nonce string) bool {
+// token for this scan's nonce and the identity (port, root) the reply claims. With no token
+// set (unit tests) there is nothing to verify against and every reply passes, as before.
+func verifyInstanceProof(proof, nonce string, port int, root string) bool {
 	if authToken == "" {
 		return true
 	}
 	if nonce == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(proof), []byte(instanceProofFor(authToken, nonce))) == 1
+	return subtle.ConstantTimeCompare([]byte(proof), []byte(instanceProofFor(authToken, nonce, port, root))) == 1
 }
 
 // authorized admits a request that carries the token: in the cookie (the page), or the header (a
