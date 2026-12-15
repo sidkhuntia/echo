@@ -20,6 +20,7 @@
   - A `commit.template` set in the repository's local config must now live inside the repository to be read; templates from your global/system config — your own files — are unaffected.
   - `withinRoot` fails closed when the repository root exists but cannot be resolved (symlink loop), instead of allowing everything.
   - Mutating handlers (`/api/git`, `/api/open`, the review/drafts stores) accept POST only (405 otherwise), the request-body cap now applies to every method, and language-server frames are size-capped so a misbehaving server cannot force an unbounded allocation.
+  - Sibling discovery no longer sends the access token to whatever listens on ports 6030–6049. Scans and stop probes carry a credential derived from the token (HMAC), admit only the instance report, and accept a reply only when its proof — the HMAC of the scan's random nonce — verifies. A stray or spoofed listener on a scan port harvests nothing usable, cannot enter the repository switcher, and is never sent a shutdown. The scan client also stopped pooling connections, which could answer from a previous occupant of a restarted sibling's port.
 
 ## 0.13.0 (2026-12-13)
 

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -905,6 +906,83 @@ func TestInstances(t *testing.T) {
 		if in.Root == a.root && (in.Branch == "" || in.Changes != 2) {
 			t.Errorf("instance reports branch and changes: %+v", in)
 		}
+	}
+}
+
+// The sibling scan must never send the full token to a port: a listener that is not echo
+// harvests only the derived discovery credential, its spoofed instance report is rejected
+// for lack of a proof, and stopInstance refuses to send it the shutdown (which carries the
+// real token only after the probe proof verifies).
+func TestInstancesNeverSendTokenAndRejectSpoofs(t *testing.T) {
+	old := authToken
+	authToken = strings.Repeat("a", 64)
+	t.Cleanup(func() { authToken = old })
+
+	ln, err := listen(t.TempDir(), 0)
+	if err != nil {
+		t.Skip("no free port in range:", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	var mu sync.Mutex
+	var sawToken, sawDiscovery string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if v := r.Header.Get(tokenHeader); v != "" {
+			sawToken = v
+		}
+		if v := r.Header.Get(discoveryHeader); v != "" {
+			sawDiscovery = v
+		}
+		mu.Unlock()
+		writeJSON(w, Instance{Root: "/fake", Port: port})
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+
+	if list := instances(); runningFor("/fake", list) != 0 {
+		t.Errorf("spoofed instance without proof accepted: %+v", list)
+	}
+	if stopInstance(port) {
+		t.Error("stopInstance accepted an unproven listener")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sawToken != "" {
+		t.Error("the full token was sent to an unverified listener")
+	}
+	if sawDiscovery == "" || sawDiscovery == authToken {
+		t.Errorf("discovery credential = %q, want a derived value, not the token", sawDiscovery)
+	}
+}
+
+// A real echo holding the token answers the scan with a valid proof and is accepted; the
+// discovery credential it was sent admits nothing but the instance report itself.
+func TestInstancesAcceptsProofFromTokenEcho(t *testing.T) {
+	old := authToken
+	authToken = strings.Repeat("b", 64)
+	t.Cleanup(func() { authToken = old })
+
+	a := testRepo(t)
+	a.token = authToken
+	ln, err := listen(a.root, 0)
+	if err != nil {
+		t.Skip("no free port in range:", err)
+	}
+	defer ln.Close()
+	a.port = ln.Addr().(*net.TCPAddr).Port
+	a.hosts = map[string]bool{"127.0.0.1:" + strconv.Itoa(a.port): true}
+	go http.Serve(ln, a.routes())
+
+	if list := instances(); runningFor(a.root, list) != a.port {
+		t.Fatalf("token echo with a valid proof not accepted: %+v", list)
+	}
+	r := httptest.NewRequest("GET", "/api/git/status", nil)
+	r.Host = "127.0.0.1:" + strconv.Itoa(a.port)
+	r.Header.Set(discoveryHeader, discoveryFor(authToken))
+	w := httptest.NewRecorder()
+	a.routes().ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("discovery credential on /api/git/status = %d, want 401", w.Code)
 	}
 }
 

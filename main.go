@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -182,6 +183,10 @@ type Instance struct {
 	// branch and change counts, so the switcher can list every repository grouped
 	// under its workspace instead of collapsing the workspace to one row.
 	Details []RepoSummary `json:"details,omitempty"`
+	// Proof is the HMAC of the scan's nonce under the shared token, present when the reply
+	// was asked for with a nonce (see instances). It proves the reply came from an echo of
+	// this user; replies without a valid proof are dropped when a token is set.
+	Proof string `json:"proof,omitempty"`
 }
 
 func main() {
@@ -374,9 +379,17 @@ func locate(root string, list []Instance) (port int, sub string) {
 }
 
 // instances asks every port in the range whether an echo is serving there. Closed ports refuse
-// at once, so the scan costs about one round trip.
+// at once, so the scan costs about one round trip. The scan never sends the token itself — a
+// stray listener on a free port would harvest it — only a credential derived from it, and a
+// reply counts only when its proof (the HMAC of this scan's nonce) verifies, so a spoofed
+// instance report cannot enter the switcher or locate() either.
 func instances() []Instance {
-	client := &http.Client{Timeout: 2 * time.Second}
+	// No pooled connections, as in stopInstance: a pooled keep-alive to a process that has
+	// since exited (or been replaced on the port by another echo) would answer this scan
+	// with the old process's report — and now fail the proof, hiding the real echo.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	nonce := randomNonce()
+	disc := discoveryFor(authToken)
 	found := make([]*Instance, lastPort-firstPort+1)
 	var wg sync.WaitGroup
 	for p := firstPort; p <= lastPort; p++ {
@@ -384,7 +397,8 @@ func instances() []Instance {
 		go func(p int) {
 			defer wg.Done()
 			req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(p)+"/api/instance", nil)
-			req.Header.Set(tokenHeader, authToken)
+			req.Header.Set(discoveryHeader, disc)
+			req.Header.Set(nonceHeader, nonce)
 			res, err := client.Do(req)
 			if err != nil {
 				return
@@ -392,7 +406,7 @@ func instances() []Instance {
 			defer res.Body.Close()
 			var in Instance
 			// Anything else listening on the port fails this check and is ignored.
-			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&in) == nil && in.Root != "" && in.Port == p {
+			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&in) == nil && in.Root != "" && in.Port == p && verifyInstanceProof(in.Proof, nonce) {
 				found[p-firstPort] = &in
 			}
 		}(p)
@@ -645,6 +659,9 @@ func validateConfig(c Config) error {
 
 func (a *App) handleInstance(w http.ResponseWriter, r *http.Request) {
 	in := Instance{Root: a.root, Port: a.port}
+	if nonce := r.Header.Get(nonceHeader); nonce != "" && a.token != "" {
+		in.Proof = instanceProofFor(a.token, nonce)
+	}
 	if a.ws != nil {
 		in.Repos, in.Changes, in.Details = a.ws.instanceInfo()
 		writeJSON(w, in)
@@ -718,6 +735,26 @@ func stopInstance(port int) bool {
 	// to a process that has since exited, and Go does not retry a POST, so the stop would be sent
 	// into a closed socket and the sibling would keep running.
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	// Probe first with the discovery credential: only a listener that proves knowledge of the
+	// shared token (the instance proof for our nonce) may receive the shutdown bearing the real
+	// token. Anything else on the port never sees it.
+	nonce := randomNonce()
+	probe, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/instance", nil)
+	if err != nil {
+		return false
+	}
+	probe.Header.Set(discoveryHeader, discoveryFor(authToken))
+	probe.Header.Set(nonceHeader, nonce)
+	pres, err := client.Do(probe)
+	if err != nil {
+		return false
+	}
+	var pin Instance
+	probeOK := pres.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(pres.Body, 1<<16)).Decode(&pin) == nil
+	pres.Body.Close()
+	if !probeOK || !verifyInstanceProof(pin.Proof, nonce) {
+		return false
+	}
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/shutdown", strings.NewReader("{}"))
 	if err != nil {
 		return false
@@ -862,6 +899,10 @@ var authToken string
 const (
 	tokenHeader = "X-Echo-Token"
 	tokenCookie = "echo_token"
+	// discoveryHeader carries a credential derived from the token (see discoveryFor);
+	// nonceHeader carries the per-scan random the instance proof is computed over.
+	discoveryHeader = "X-Echo-Discovery"
+	nonceHeader     = "X-Echo-Nonce"
 )
 
 // loadToken returns the per-user secret, creating it (mode 0600, beside config.json) on first run.
@@ -891,6 +932,46 @@ func loadToken() string {
 	return tok
 }
 
+// discoveryFor derives the credential a sibling scan presents instead of the token itself.
+// Knowing it lets a listener answer /api/instance (and read the report), but it verifies
+// nothing and unlocks nothing else; the reply's proof is what demonstrates knowledge of the
+// token, and only a proven echo is ever sent the token (stopInstance).
+func discoveryFor(token string) string {
+	if token == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte("echo-instance-discovery-v1"))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func instanceProofFor(token, nonce string) string {
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte("echo-instance-proof-v1:" + nonce))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func randomNonce() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
+// verifyInstanceProof reports whether an instance reply proved knowledge of this user's
+// token for this scan's nonce. With no token set (unit tests) there is nothing to verify
+// against and every reply passes, as before.
+func verifyInstanceProof(proof, nonce string) bool {
+	if authToken == "" {
+		return true
+	}
+	if nonce == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(proof), []byte(instanceProofFor(authToken, nonce))) == 1
+}
+
 // authorized admits a request that carries the token: in the cookie (the page), or the header (a
 // sibling process). The link echo opens carries it once as ?t=, which becomes the cookie.
 func (a *App) authorized(w http.ResponseWriter, r *http.Request) bool {
@@ -901,6 +982,14 @@ func (a *App) authorized(w http.ResponseWriter, r *http.Request) bool {
 		http.SetCookie(w, &http.Cookie{Name: tokenCookie, Value: a.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
 		http.Redirect(w, r, r.URL.Path, http.StatusSeeOther)
 		return false
+	}
+	// Sibling discovery: the derived credential admits only this GET, so a listener that
+	// harvests it during a scan (or replays it) learns instance facts and nothing more —
+	// never API access. The round-trip proof in handleInstance is what proves the other
+	// side knows the token itself.
+	if r.Method == http.MethodGet && r.URL.Path == "/api/instance" &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get(discoveryHeader)), []byte(discoveryFor(a.token))) == 1 {
+		return true
 	}
 	got := r.Header.Get(tokenHeader)
 	if c, err := r.Cookie(tokenCookie); err == nil {
