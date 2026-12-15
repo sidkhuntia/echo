@@ -215,7 +215,17 @@ function paintOccurrences() {
 }
 
 // Breadcrumbs name the declaration the caret is in; sticky headers repeat the ones scrolled out of sight.
-function scopesAt(i) { return E.enclosingScopes(ctx.tabLines(tab()), i, 4, /\.(md|markdown|mdx)$/i.test(tab().path || '')) }
+// enclosingScopes scans backwards from the line, so memoize per lines array — tabLines returns
+// the same array until the content changes, which makes the memo exact and self-invalidating.
+const scopeMemo = new WeakMap()
+function scopesAt(i) {
+  const t = tab(), lines = ctx.tabLines(t), md = /\.(md|markdown|mdx)$/i.test(t.path || '')
+  let per = scopeMemo.get(lines)
+  if (!per) scopeMemo.set(lines, per = new Map())
+  const key = md ? i + '|md' : i
+  if (!per.has(key)) per.set(key, E.enclosingScopes(lines, i, 4, md))
+  return per.get(key)
+}
 
 function paintScopes() {
   const crumb = ctx.$('#crumb-sym'), sticky = ctx.$('#sticky'), t = tab()
@@ -348,9 +358,17 @@ export function initEditor() {
   e.addEventListener('keydown', onKeyDown)
   e.addEventListener('blur', saveOnBlur)
   window.addEventListener('blur', saveOnBlur)
-  for (const ev of ['keyup', 'mouseup', 'focus', 'select']) e.addEventListener(ev, () => requestAnimationFrame(paintExtras))
-  document.addEventListener('selectionchange', () => { if (document.activeElement === e) requestAnimationFrame(paintExtras) })
-  e.addEventListener('scroll', () => requestAnimationFrame(paintExtras))
+  // One paintExtras per frame however many of these fire together (a scroll produces
+  // selectionchange too); each listener used to queue its own redundant repaint.
+  let extrasQueued = false
+  const queueExtras = () => {
+    if (extrasQueued) return
+    extrasQueued = true
+    requestAnimationFrame(() => { extrasQueued = false; paintExtras() })
+  }
+  for (const ev of ['keyup', 'mouseup', 'focus', 'select']) e.addEventListener(ev, queueExtras)
+  document.addEventListener('selectionchange', () => { if (document.activeElement === e) queueExtras() })
+  e.addEventListener('scroll', queueExtras)
   ctx.$('#eol')?.addEventListener('click', convertEol)
   ctx.$('#json-format')?.addEventListener('click', ev => formatJSON(ev.shiftKey))
   const jump = ev => {
