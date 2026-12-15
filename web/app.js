@@ -38,7 +38,7 @@ const state = {
   diffStale: false, diffReady: Promise.resolve(), diffScroll: 0,
   palette: { items: [], sel: 0 },
   // History: the expanded commit, cached details (commits never change), and folders closed per commit.
-  expanded: '', details: new Map(), contains: new Map(), cdirClosed: new Set(),
+  expanded: '', details: new Map(), contains: new Map(), cdirClosed: new Set(), cfileFocusKey: '',
   // hist: the History tab (current branch). log: the Log view. refsKey: HEAD plus a ref signature;
   // both reload only when it changes. fromLog: Review was opened from the Log, so Esc goes back.
   hist: { commits: [], rows: [], seq: 0, error: '', retry: 0 }, log: { commits: [], rows: [], more: false, loading: false, loaded: false, seq: 0, sel: '' },
@@ -3002,8 +3002,10 @@ function stepLog(dir) {
 
 function paintLogDetail() {
   const c = state.log.commits.find(c => c.hash === state.log.sel)
-  $('#log-detail').innerHTML = c ? `<div class="ld-head"><div class="ld-subject">${esc(c.subject)}</div><button class="btn sm" data-diff title="Show this commit's diff in Review (Esc comes back)">View diff</button></div>
+  const box = $('#log-detail'), hf = box.contains(document.activeElement) && !!document.activeElement?.dataset?.k
+  box.innerHTML = c ? `<div class="ld-head"><div class="ld-subject">${esc(c.subject)}</div><button class="btn sm" data-diff title="Show this commit's diff in Review (Esc comes back)">View diff</button></div>
     <div class="ld-refs">${refChips(c.refs)}</div><div class="ld-body">${detailHTML(c.hash)}</div>` : ''
+  applyCfileTabStop(box, hf)
 }
 
 // While a commit's diff from the Log is on screen, the Log's commits live in the right
@@ -3152,12 +3154,12 @@ function commitTreeHTML(d) {
       let label = n, cur = dir
       while (cur.files.length === 0 && cur.dirs.size === 1) { const [[cn, cd]] = cur.dirs; label += '/' + cn; cur = cd }
       const open = !state.cdirClosed.has(d.hash + ':' + cur.path)
-      h += `<div class="tnode dir" data-cdir="${esc(cur.path)}" style="padding-left:${depth * 14}px"><span class="tw">${open ? '▾' : '▸'}</span><span class="nm">${esc(label)}</span></div>`
+      h += `<div class="tnode dir" tabindex="-1" data-k="cd:${d.hash}:${esc(cur.path)}" data-cdir="${esc(cur.path)}" style="padding-left:${depth * 14}px"><span class="tw">${open ? '▾' : '▸'}</span><span class="nm">${esc(label)}</span></div>`
       if (open) h += render(cur, depth + 1)
     }
     for (const p of node.files) {
       const f = files.get(p)
-      h += `<div class="tnode${state.cfileOpen === d.hash + ':' + p ? ' active' : ''}" data-cfile="${esc(p)}" style="padding-left:${depth * 14}px" title="${esc(p)}\nShow this file in the commit diff"><span class="tw"></span>${badge(f.code)}<span class="nm">${esc(basename(p))}</span><span class="stat">${statHTML(f)}</span></div>`
+      h += `<div class="tnode${state.cfileOpen === d.hash + ':' + p ? ' active' : ''}" tabindex="-1" data-k="cf:${d.hash}:${esc(p)}" data-cfile="${esc(p)}" style="padding-left:${depth * 14}px" title="${esc(p)}\nShow this file in the commit diff"><span class="tw"></span>${badge(f.code)}<span class="nm">${esc(basename(p))}</span><span class="stat">${statHTML(f)}</span></div>`
     }
     return h
   }
@@ -3185,11 +3187,30 @@ async function loadDetail(hash) {
   await Promise.all(jobs)
 }
 
+// One roving Tab stop over a commit detail's file rows (see the c-files keydown handler);
+// the remembered row wins, else the first. paintDetail and paintLogDetail call this after
+// every repaint so keyboard focus survives them.
+function applyCfileTabStop(box, hadFocus) {
+  const rows = [...box.querySelectorAll('.c-files .tnode')]
+  if (!rows.length) return
+  if (!rows.some(el => el.dataset.k === state.cfileFocusKey)) state.cfileFocusKey = rows[0].dataset.k
+  rows.forEach(el => el.tabIndex = el.dataset.k === state.cfileFocusKey ? 0 : -1)
+  if (hadFocus) box.querySelector(`.tnode[data-k="${CSS.escape(state.cfileFocusKey)}"]`)?.focus({ preventScroll: true })
+}
+
 function paintDetail(hash) {
   const el = $(`#history .commit-row[data-hash="${CSS.escape(hash)}"] + .c-detail .c-dbody`)
-  if (el) el.innerHTML = historyDetailHTML(hash)
+  if (el) {
+    const hf = el.contains(document.activeElement) && !!document.activeElement?.dataset?.k
+    el.innerHTML = historyDetailHTML(hash)
+    applyCfileTabStop(el, hf)
+  }
   const side = $(`#insp-log .commit-row[data-hash="${CSS.escape(hash)}"] + .c-detail .c-dbody`)
-  if (side) side.innerHTML = inspLogDetailHTML(hash)
+  if (side) {
+    const hf = side.contains(document.activeElement) && !!document.activeElement?.dataset?.k
+    side.innerHTML = inspLogDetailHTML(hash)
+    applyCfileTabStop(side, hf)
+  }
   if (state.log.sel === hash) paintLogDetail()
 }
 
@@ -4310,10 +4331,12 @@ function detailClick(e, hash, inLog) {
     else if (inLog) selectLog(p, true)
     else if (state.expanded !== p) selectCommit(p)
   } else if (hit('[data-cdir]')) {
+    state.cfileFocusKey = hit('[data-cdir]').dataset.k
     const key = hash + ':' + hit('[data-cdir]').dataset.cdir
     state.cdirClosed.has(key) ? state.cdirClosed.delete(key) : state.cdirClosed.add(key)
     paintDetail(hash)
   } else if (hit('[data-cfile]')) {
+    state.cfileFocusKey = hit('[data-cfile]').dataset.k
     document.querySelectorAll('.c-files .tnode.active').forEach(n => n.classList.remove('active'))
     hit('[data-cfile]').classList.add('active')
     state.cfileOpen = hash + ':' + hit('[data-cfile]').dataset.cfile
@@ -4323,6 +4346,30 @@ function detailClick(e, hash, inLog) {
   else return false
   return true
 }
+// A commit detail's file rows are keyboard rows, as in the Files tree: arrows move between
+// folders and files (one roving Tab stop per detail), and Enter/Space activates exactly as
+// a click does by running the same detailClick — fold the folder, or open the file's diff.
+// Focus is restored by key in paintDetail/paintLogDetail after the repaint a fold causes.
+document.addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  const row = e.target.closest?.('.c-files .tnode')
+  if (!row) return
+  const box = row.closest('.c-files')
+  const rows = [...box.querySelectorAll('.tnode')]
+  const idx = rows.indexOf(row)
+  if (idx < 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault(); e.stopPropagation()
+    const j = Math.max(0, Math.min(rows.length - 1, e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1))
+    state.cfileFocusKey = rows[j].dataset.k
+    rows.forEach(el => el.tabIndex = el.dataset.k === state.cfileFocusKey ? 0 : -1)
+    rows[j].focus()
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation()
+    const hash = row.closest('.c-detail')?.previousElementSibling?.dataset.hash || state.log.sel
+    detailClick(e, hash, !!row.closest('#insp-log, #log-detail'))
+  }
+})
 $('#history').addEventListener('click', e => {
   const hash = e.target.closest('.c-detail')?.previousElementSibling?.dataset.hash
   if (hash && detailClick(e, hash, false)) return
