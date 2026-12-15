@@ -269,9 +269,17 @@ func (a *App) handleTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	// A template named by this repository's own config must live inside the repository: a
 	// supplied folder's .git/config is not the user's config, and following it would read
-	// arbitrary paths. A template from the global or system config stays readable — that is
-	// the user's own configuration pointing at their own file.
-	if local, _ := a.git("config", "--local", "--get", "--path", "commit.template"); strings.TrimSpace(local) != "" {
+	// arbitrary paths. Scope decides, not presence in --local: a value pulled in by the
+	// local config's include.path reports scope "local", a per-worktree config reports
+	// "worktree" — both are the supplied folder's doing and both confine. Global/system
+	// values (including includes from the user's own global config) stay readable: that is
+	// the user's own configuration pointing at their own file. Anything unrecognized confines.
+	scopeOut, _ := a.git("config", "--show-scope", "--get", "commit.template")
+	scopeKind := ""
+	if f := strings.Fields(scopeOut); len(f) > 0 {
+		scopeKind = f[0]
+	}
+	if scopeKind != "global" && scopeKind != "system" && scopeKind != "command" {
 		rel, rerr := filepath.Rel(a.root, filepath.Clean(p))
 		if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			writeJSON(w, map[string]string{"template": ""})

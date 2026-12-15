@@ -232,6 +232,50 @@ func TestTemplateOutsideRepoIsNotRead(t *testing.T) {
 			t.Errorf("template %q (outside the repo) read as %q, want empty", tmpl, tpl.Template)
 		}
 	}
+	// The same escape through include.path: the local config names an outside file that
+	// names the template. --local sees no value; the scope of the merged one is local.
+	gitIn(t, a, "config", "--unset", "commit.template")
+	inc := filepath.Join(t.TempDir(), "extra.cfg")
+	if err := os.WriteFile(inc, []byte("[commit]\n\ttemplate = "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, a, "config", "include.path", inc)
+	var tpl struct{ Template string }
+	_ = json.Unmarshal(request(a, "GET", "/api/git/template", "").Body.Bytes(), &tpl)
+	if tpl.Template != "" {
+		t.Errorf("template via include.path outside the repo read as %q, want empty", tpl.Template)
+	}
+	// And through a per-worktree config (extensions.worktreeConfig).
+	gitIn(t, a, "config", "--unset", "include.path")
+	gitIn(t, a, "config", "extensions.worktreeConfig", "true")
+	wt := filepath.Join(a.commonDir(), "config.worktree")
+	if err := os.WriteFile(wt, []byte("[commit]\n\ttemplate = "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(request(a, "GET", "/api/git/template", "").Body.Bytes(), &tpl)
+	if tpl.Template != "" {
+		t.Errorf("template via config.worktree outside the repo read as %q, want empty", tpl.Template)
+	}
+}
+
+// The user's own global template is theirs to point anywhere; confinement is only for
+// values the supplied repository's config produces (scope local/worktree).
+func TestGlobalTemplateOutsideRepoIsRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	a := cleanRepo(t)
+	outside := filepath.Join(t.TempDir(), "global-tmpl.txt")
+	if err := os.WriteFile(outside, []byte("global subject\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[commit]\n\ttemplate = "+outside+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var tpl struct{ Template string }
+	_ = json.Unmarshal(request(a, "GET", "/api/git/template", "").Body.Bytes(), &tpl)
+	if tpl.Template != "global subject\n" {
+		t.Errorf("global template = %q, want it read", tpl.Template)
+	}
 }
 
 func TestCommitTrailers(t *testing.T) {
