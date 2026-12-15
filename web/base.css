@@ -1,0 +1,63 @@
+/* echo — reset, base elements, keyboard focus, motion keyframes and reduced motion. */
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+:root {
+  interpolate-size: allow-keywords;
+  scrollbar-gutter: stable;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+html { overscroll-behavior-y: none; scroll-padding-block-start: 5rem; }
+@media (any-pointer: coarse) { html { overscroll-behavior-y: auto; } }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+h1, h2, h3, h4 { text-wrap: balance; }
+img, svg, video { display: block; max-width: 100%; height: auto; }
+button, a, [role="button"] { touch-action: manipulation; }
+button, [role="button"] { user-select: none; -webkit-user-select: none; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--fs-1)/1.45 var(--sans);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-2); border: 3px solid transparent; background-clip: padding-box; border-radius: 10px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); background-clip: padding-box; }
+::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
+[hidden] { display: none !important; }
+.list, .insp, .diff-view, .log-rows, .log-detail, .palette-list, .dialog-files, .set-body, .xmodal-body, .code-view, .editor { overscroll-behavior: contain; scrollbar-gutter: stable; }
+.count, .meter, .tally, .track, .t-staged, .ws-row .n, .ws-chip em, .pos, .summary, .dstat, .gstat, .hrange, .find-count, .rp-n, .port, .stat, .set-note, .chip, .hunk .no, .gl, .side-no, .nline { font-variant-numeric: tabular-nums; }
+
+/* ---------- keyboard focus ---------- */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qrow:focus-visible, .tnode:focus-visible, .tab:focus-visible, .pitem:focus-visible, .th:focus-visible, .menu-item:focus-visible, .lrow:focus-visible, .commit-row:focus-visible,
+.nrow:focus-visible, .srow:focus-visible, .tseg:focus-visible, .set-theme:focus-visible, .set-nav button:focus-visible, .rp-row:focus-visible, .dfile-head:focus-visible,
+.seg button:focus-visible, .tab .x:focus-visible, .hbtn:focus-visible, .git-rail button:focus-visible, .rail-switch button:focus-visible, .mode-switch button:focus-visible,
+.insp-switch button:focus-visible, .hunk .cm:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.field:focus-visible { outline: none; }
+.log-rows:focus-visible, .diff-view:focus-visible, .editor:focus-visible, .insp:focus-visible, .set-body:focus-visible { outline: none; }
+
+
+/* ---------- motion ---------- */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes skel-pulse { 50% { opacity: .45; } }
+@keyframes veil { from { opacity: 0; } to { opacity: 1; } }
+@keyframes veil-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes drop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px) scale(.985); } }
+@keyframes settle { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+

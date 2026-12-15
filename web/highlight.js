@@ -1,6 +1,6 @@
 // Syntax highlighting, shared by the editor, both diff layouts and Markdown fences. The colors come
 // from highlight.js (vendored in vendor/hljs.js, BSD-3, the "common" build), so echo owns no grammars.
-// Colors are the .hljs-* rules in style.css. An unknown language returns null for the caller to leave alone.
+// Colors are the .hljs-* rules in editor.css. An unknown language returns null for the caller to leave alone.
 import hljs from './vendor/hljs.js'
 
 // A block bigger than this stays plain text: the scan is linear, but the DOM is not.

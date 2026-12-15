@@ -3,10 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const themes = readFileSync(new URL('./themes.css', import.meta.url), 'utf8')
-const style = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
+// Every stylesheet the page loads after themes.css, in load order, read as one sheet.
+const sheets = [...readFileSync(new URL('./index.html', import.meta.url), 'utf8').matchAll(/<link rel="stylesheet" href="\/([\w-]+\.css)">/g)]
+  .map(m => m[1]).filter(n => n !== 'themes.css')
+const style = sheets.map(n => readFileSync(new URL('./' + n, import.meta.url), 'utf8')).join('\n')
 
 // ---- colour maths: sRGB, oklab mixing, WCAG contrast ----
-// style.css mixes the chrome in oklch; oklab is the same for these near-neutral colours, so the numbers
+// tokens.css mixes the chrome in oklch; oklab is the same for these near-neutral colours, so the numbers
 // here are within a hundredth of what the browser paints.
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
 const lin = c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
@@ -89,8 +92,8 @@ test('Ink and Paper: accent, primary, brand, and the diff colours read as text',
 })
 
 test('type scale uses only --fs-1, --fs-2, --fs-3 and --ed-fs across all stylesheets', () => {
-  for (const name of ['./style.css', './compact.css', './lsp.css']) {
-    const css = readFileSync(new URL(name, import.meta.url), 'utf8')
+  for (const name of sheets) {
+    const css = readFileSync(new URL('./' + name, import.meta.url), 'utf8')
     const badSize = [...css.matchAll(/font-size:\s*([^;}\n]+)/g)]
       .map(m => m[1].trim())
       .filter(v => !/^var\(--fs-[123]\)$/.test(v) && !/^var\(--ed-fs/.test(v) && v !== 'inherit')
@@ -103,7 +106,7 @@ test('type scale uses only --fs-1, --fs-2, --fs-3 and --ed-fs across all stylesh
   }
 })
 
-test('faint stays decorative: no text rule in style.css uses it', () => {
+test('faint stays decorative: no text rule in any stylesheet uses it', () => {
   const offenders = style.split('\n').filter(l => /(^|[;{ ])color:\s*var\(--faint\)/.test(l)).map(l => l.trim().split('{')[0].trim())
   const allowed = /^(\.sep|\.bp-row \.go|\.qgroup \.tw|\.tnode \.tw|\.tnode \.ic|\.fold|\.fold-sec > summary::before)\b/
   assert.deepEqual(offenders.filter(o => !allowed.test(o)), [])

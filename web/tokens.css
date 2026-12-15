@@ -1,0 +1,81 @@
+/* echo — design tokens: fonts, type, spacing, radii, heights, elevation, motion and derived colour roles. Colors come only from theme tokens in themes.css. */
+/* Geist and Geist Mono (SIL OFL, web/fonts) ship inside the binary; nothing is fetched from the network. */
+@font-face { font-family: "Geist"; src: url(/fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url(/fonts/GeistMono-Variable.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root, [data-theme] {
+  /* Typography: 2 families, 3 UI sizes (code stays driven by --ed-fs, default 13px) */
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --fs-1: 13px;
+  --fs-2: 14px;
+  --fs-3: 16px;
+
+  /* Spacing: 4px grid */
+  --sp-0: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Radii */
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r: var(--r-md);
+
+  /* Control heights (40px on coarse pointers) */
+  --h-sm: 24px;
+  --h-md: 28px;
+  --h-lg: 32px;
+
+  /* Hairline borders as low-alpha mixes of --fg */
+  --border: color-mix(in oklch, var(--fg) 9%, transparent);
+  --border-2: color-mix(in oklch, var(--fg) 16%, transparent);
+  --border-strong: color-mix(in oklch, var(--fg) 24%, transparent);
+
+  /* Surfaces and semantic tints */
+  --canvas: var(--sunk);
+  --chrome: color-mix(in oklch, var(--sunk), var(--fg) 5.5%);
+  --hover: color-mix(in oklch, var(--fg) 5%, transparent);
+  --hover-solid: color-mix(in oklch, var(--chrome), var(--fg) 5%);
+  --sel-bg: color-mix(in oklch, var(--fg) 8%, transparent);
+  --sel-solid: color-mix(in oklch, var(--chrome), var(--fg) 8%);
+  --accent-soft: color-mix(in oklch, var(--accent) 12%, transparent);
+  --add-soft: color-mix(in oklch, var(--add) 10%, transparent);
+  --del-soft: color-mix(in oklch, var(--del) 10%, transparent);
+  --warn-soft: color-mix(in oklch, var(--warn) 12%, transparent);
+  /* Diff rows: soft tint over the canvas, lighter in the gutter, stronger on word-level changes */
+  --row-add: color-mix(in oklch, var(--add) 9%, transparent);
+  --row-del: color-mix(in oklch, var(--del) 9%, transparent);
+  --gut-add: color-mix(in oklch, var(--add) 6%, transparent);
+  --gut-del: color-mix(in oklch, var(--del) 6%, transparent);
+  --add-word: color-mix(in oklch, var(--add) 22%, transparent);
+  --del-word: color-mix(in oklch, var(--del) 22%, transparent);
+  --add-strong: color-mix(in oklch, var(--add) 42%, transparent);
+  --del-strong: color-mix(in oklch, var(--del) 42%, transparent);
+
+  /* Elevation: single calm shadow for popovers, menus, and dialogs */
+  --shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 12px 32px -8px rgba(0, 0, 0, .28);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .12);
+
+  /* Motion: 140-240ms named transitions */
+  --dur-fast: 150ms;
+  --dur-mid: 180ms;
+  --dur-slow: 220ms;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --side-w: 0px;
+}
+
+@media (pointer: coarse) {
+  :root, [data-theme] {
+    --h-sm: 40px;
+    --h-md: 40px;
+    --h-lg: 40px;
+  }
+}
+

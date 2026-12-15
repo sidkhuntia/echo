@@ -15,7 +15,7 @@ const strip = html => html.replace(/<span [^>]*>|<\/span>/g, '')
 const balanced = r => (r.match(/<span /g) || []).length === (r.match(/<\/span>/g) || []).length
 
 test('leaves the text alone', () => {
-  for (const name of ['main.go', 'web/app.js', 'web/style.css', 'web/index.html', 'README.md', 'go.mod']) {
+  for (const name of ['main.go', 'web/app.js', 'web/review.css', 'web/index.html', 'README.md', 'go.mod']) {
     const code = readFileSync(join(root, name), 'utf8')
     const rows = highlightLines(code, name)
     if (!rows) continue
