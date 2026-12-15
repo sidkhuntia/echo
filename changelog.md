@@ -13,6 +13,7 @@
   - Nothing is rebuilt under the pointer any more. The Changes list, the branch select and the stash list keep their HTML when a status tick changes nothing, so a focused button or an open dropdown survives the tick. The Tools tab skips identical renders and carries typed form values (and focus) across the rebuilds that do happen.
   - Performance while reading: the Markdown preview no longer leaks a `ResizeObserver` per render (one session observer, moved to the newest preview); the note-hover handlers in the preview and editor run at most once per frame instead of measuring on every mousemove pixel; semantic-color alignment measures a text pair once instead of rescanning both ends for every visible line; and the conflict-marker scan skips files that contain no `<<<<<<<` at all.
   - History and the side log's commit rows are keyboard rows now: one Tab stop with a roving tabindex, `↑`/`↓` (and `Home`/`End`) move between commits, and `Enter` or Space expands the focused one — the full Log already worked this way; the History tab could not be operated by keyboard at all. Focus stays on the same commit across the re-render an expansion causes, and the `?` card says so.
+  - The branch popover is a combobox like the repository switcher: `↑`/`↓` move the highlight across every matching branch, remote and tag (previously Enter only worked when exactly one row matched), the highlighted row is exposed with `aria-activedescendant`, and typing a new filter returns the highlight to the first match.
 
 ## 0.13.0 (2026-12-13)
 

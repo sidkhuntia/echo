@@ -63,9 +63,9 @@
     </div>
   </div>
   <div id="branch-pop" class="pop branch-pop" hidden>
-    <input id="branch-filter" class="field" aria-label="Search branches and tags" placeholder="Search branches and tags" autocomplete="off" spellcheck="false">
+    <input id="branch-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="branch-list" aria-label="Search branches and tags" placeholder="Search branches and tags" autocomplete="off" spellcheck="false">
     <button id="bp-new" class="th"><span class="ok">＋</span>New branch…</button>
-    <div id="branch-list"></div>
+    <div id="branch-list" role="listbox" aria-label="Branches and tags"></div>
   </div>
   <div id="theme-pop" class="pop" hidden>
     <input id="theme-filter" class="field" aria-label="Search themes" placeholder="Search themes" autocomplete="off" spellcheck="false">

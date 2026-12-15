@@ -2617,6 +2617,7 @@ function setLogRef(ref) {
   renderBranches()
 }
 
+let branchSel = 0 // the highlighted row in the branch popover, as repoSel is in the repo popover
 function toggleBranchPop(open = $('#branch-pop').hidden) {
   if (open && state.status?.git === false) return
   $('#branch-pop').hidden = !open
@@ -2624,6 +2625,7 @@ function toggleBranchPop(open = $('#branch-pop').hidden) {
   toggleThemes(false)
   toggleRepoPop(false)
   $('#branch-filter').value = ''
+  branchSel = 0
   renderBranchPop()
   $('#branch-filter').focus()
 }
@@ -2631,15 +2633,20 @@ function toggleBranchPop(open = $('#branch-pop').hidden) {
 function renderBranchPop() {
   const s = state.status || {}, f = $('#branch-filter').value.toLowerCase()
   const match = n => !f || n.toLowerCase().includes(f)
-  const item = (ref, kind, extra = '') => `<div class="th bp-row ${kind === 'local' && ref === s.branch ? 'on' : ''}" data-ref="${esc(ref)}" data-kind="${kind}" title="${esc(ref)}"><span class="ok">${kind === 'local' && ref === s.branch ? '✓' : ''}</span><span class="nm">${esc(ref)}</span>${extra}${copyBtn(ref, 'bcopy')}<span class="go">›</span></div>`
+  let n = 0
+  const item = (ref, kind, extra = '') => { const i = n++; return `<div class="th bp-row ${kind === 'local' && ref === s.branch ? 'on' : ''} ${i === branchSel ? 'sel' : ''}" role="option" id="bp-opt-${i}" aria-selected="${i === branchSel}" data-ref="${esc(ref)}" data-kind="${kind}" title="${esc(ref)}"><span class="ok">${kind === 'local' && ref === s.branch ? '✓' : ''}</span><span class="nm">${esc(ref)}</span>${extra}${copyBtn(ref, 'bcopy')}<span class="go">›</span></div>` }
   const sec = (title, rows, more = 0) => rows.length ? `<h5>${title}</h5>${rows.join('')}${more ? `<div class="bp-more faint">${more} more — keep typing</div>` : ''}` : ''
   const local = (s.local || []).filter(b => match(b.name))
   const remote = (s.remote || []).filter(match)
   const tags = (s.tags || []).filter(match)
+  const total = local.length + Math.min(remote.length, 50) + Math.min(tags.length, 30)
+  branchSel = Math.min(branchSel, Math.max(0, total - 1)) // clamped before any row is numbered, below
   $('#branch-list').innerHTML = sec('Local', local.map(b => item(b.name, 'local', trackHTML(b) + mergedHTML(b))))
     + sec('Remote', remote.slice(0, 50).map(r => item(r, 'remote', remoteMergedHTML(s, r))), Math.max(0, remote.length - 50))
     + sec('Tags', tags.slice(0, 30).map(t => item(t, 'tag')), Math.max(0, tags.length - 30))
     || '<div class="bp-more faint">No branch or tag matches.</div>'
+  if (total) $('#branch-filter').setAttribute('aria-activedescendant', 'bp-opt-' + branchSel)
+  else $('#branch-filter').removeAttribute('aria-activedescendant')
 }
 
 // ---------- repositories ----------
@@ -4249,11 +4256,21 @@ $('#repo-list').addEventListener('click', e => {
 $('#repo-pop').addEventListener('click', e => {
   if (e.target.closest('[data-repo-quit]')) { e.stopPropagation(); stopRepo(0, true) }
 })
-$('#branch-filter').oninput = renderBranchPop
+$('#branch-filter').oninput = () => { branchSel = 0; renderBranchPop() }
 $('#branch-filter').addEventListener('keydown', e => {
-  // Enter opens the menu of the only match, so "type a name, Enter, Enter" checks it out.
+  // The combobox pattern, as in the repo popover: arrows move the highlight across every row
+  // (not only a lone match), and Enter opens the highlighted row's menu, so "type a name,
+  // Enter, Enter" still checks it out.
   const rows = document.querySelectorAll('#branch-list .bp-row')
-  if (e.key === 'Enter' && rows.length === 1) { e.preventDefault(); openRefMenu(rows[0].dataset.ref, rows[0].dataset.kind, rows[0]) }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (!rows.length) return
+    branchSel = (branchSel + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length
+    renderBranchPop()
+  } else if (e.key === 'Enter') {
+    const row = rows[branchSel]
+    if (row) { e.preventDefault(); openRefMenu(row.dataset.ref, row.dataset.kind, row) }
+  }
 })
 $('#branch-list').addEventListener('click', e => {
   const cp = e.target.closest('[data-copyref]')
