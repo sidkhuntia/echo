@@ -2940,13 +2940,15 @@ function inspLogDetailHTML(hash) {
 function renderInspLog() {
   const L = state.log, w = graphWidth(L.rows), view = $('#insp-log')
   if (!view) return
-  view.innerHTML = L.commits.map((c, i) => `<div class="commit-row ${c.hash === L.sel ? 'open' : ''}${c.unpushed ? ' unpushed' : ''}" data-hash="${esc(c.hash)}" data-short="${esc(c.short)}" title="${esc(c.subject)}">
+  const focusHash = view.contains(document.activeElement) ? document.activeElement?.dataset?.hash : null
+  view.innerHTML = L.commits.map((c, i) => `<div class="commit-row ${c.hash === L.sel ? 'open' : ''}${c.unpushed ? ' unpushed' : ''}" tabindex="${c.hash === L.sel || (!L.sel && i === 0) ? 0 : -1}" data-hash="${esc(c.hash)}" data-short="${esc(c.short)}" title="${esc(c.subject)}">
       <span class="c-graph">${graphSVG(L.rows[i], HIST_H, w)}</span>
       <div class="c-main"><div class="c-subject">${refChips(c.refs)}<span class="c-text">${esc(c.subject)}</span></div>
       <div class="c-meta">${pushMark(c)}<b>${esc(c.short)}</b><span class="c-author">${esc(c.author)}</span><span class="c-time">${ago(c.time)}</span></div></div>
     </div>${c.hash === L.sel ? `<div class="c-detail"><span class="c-graph" style="width:${w}px">${railSVG(L.rows[i].after, w)}</span><div class="c-dbody">${inspLogDetailHTML(c.hash)}</div></div>` : ''}`).join('')
       || `<div class="list-row muted"><span>No commits match</span></div>`
   view.querySelector('.commit-row.open')?.scrollIntoView({ block: 'nearest' })
+  if (focusHash) view.querySelector(`.commit-row[data-hash="${CSS.escape(focusHash)}"]`)?.focus({ preventScroll: true })
   renderHistoryCurrent()
   if (L.sel && L.commits.some(c => c.hash === L.sel)) loadDetail(L.sel)
 }
@@ -3012,12 +3014,14 @@ function pushMark(c) {
 
 function renderHistory() {
   const { commits, rows } = state.hist, w = graphWidth(rows)
-  $('#history').innerHTML = commits.map((c, i) => `<div class="commit-row ${c.hash === state.expanded ? 'open' : ''}${c.unpushed ? ' unpushed' : ''}" data-hash="${esc(c.hash)}" data-short="${esc(c.short)}" title="${esc(c.subject)}\nClick to expand. Click a file in it to see its diff.">
+  const focusHash = $('#history').contains(document.activeElement) ? document.activeElement?.dataset?.hash : null
+  $('#history').innerHTML = commits.map((c, i) => `<div class="commit-row ${c.hash === state.expanded ? 'open' : ''}${c.unpushed ? ' unpushed' : ''}" tabindex="${c.hash === state.expanded || (!state.expanded && i === 0) ? 0 : -1}" data-hash="${esc(c.hash)}" data-short="${esc(c.short)}" title="${esc(c.subject)}\nClick to expand. Click a file in it to see its diff.">
       <span class="c-graph">${graphSVG(rows[i], HIST_H, w)}</span>
       <div class="c-main"><div class="c-subject">${refChips(c.refs)}<span class="c-text">${esc(c.subject)}</span></div>
       <div class="c-meta">${pushMark(c)}<b>${esc(c.short)}</b><span class="c-author">${esc(c.author)}</span><span class="c-time" title="${esc(new Date(c.time * 1000).toLocaleString())}">${ago(c.time)}</span></div></div>
     </div>${c.hash === state.expanded ? `<div class="c-detail"><span class="c-graph" style="width:${w}px">${railSVG(rows[i].after, w)}</span><div class="c-dbody">${historyDetailHTML(c.hash)}</div></div>` : ''}`).join('')
     || (state.hist.error ? errCardHTML('Couldn’t load history', `${state.hist.error} — retrying…`) : '<div class="list-row muted"><span>No commits yet</span></div>')
+  if (focusHash) $(`#history .commit-row[data-hash="${CSS.escape(focusHash)}"]`)?.focus({ preventScroll: true })
   renderHistoryCurrent()
   if (state.expanded && commits.some(c => c.hash === state.expanded)) loadDetail(state.expanded)
 }
@@ -4163,6 +4167,24 @@ $('#insp-log').addEventListener('click', e => {
   if (!row || row.dataset.hash === state.log.sel) return
   selectLog(row.dataset.hash)
 })
+// Commit rows are keyboard rows: one Tab stop (roving tabindex), arrows move between rows,
+// Enter or Space activates the focused row exactly as a click does. The full Log already had
+// this through stepLog; the History tab and this side log had no keyboard path at all.
+function commitRowKeys(e, activate) {
+  const row = e.target.closest?.('.commit-row')
+  if (!row || e.target !== row) return
+  const rows = [...e.currentTarget.querySelectorAll('.commit-row')]
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); activate(row); return }
+  const j = { ArrowDown: rows.indexOf(row) + 1, ArrowUp: rows.indexOf(row) - 1, Home: 0, End: rows.length - 1 }[e.key]
+  if (j === undefined) return
+  e.preventDefault(); e.stopPropagation()
+  const t = rows[Math.max(0, Math.min(rows.length - 1, j))]
+  rows.forEach(r => r.tabIndex = -1)
+  t.tabIndex = 0
+  t.focus()
+}
+$('#history').addEventListener('keydown', e => commitRowKeys(e, r => selectCommit(r.dataset.hash, r.dataset.short)))
+$('#insp-log').addEventListener('keydown', e => commitRowKeys(e, r => { if (r.dataset.hash !== state.log.sel) selectLog(r.dataset.hash) }))
 // A click only selects the commit and shows its details, as in History; a click on one of its files opens
 // that file's diff, and Esc comes back to the Log.
 $('#log-rows').addEventListener('click', e => { const r = e.target.closest('.lrow'); if (r) selectLog(r.dataset.hash) })

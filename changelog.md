@@ -12,6 +12,7 @@
   - Safety: the publish toast's link (from Git's push output) only becomes a hyperlink, copy button or open button when it is http(s); anything else is shown as plain text. Markdown's `esc()` now matches the app's (escapes `'`, coerces non-strings).
   - Nothing is rebuilt under the pointer any more. The Changes list, the branch select and the stash list keep their HTML when a status tick changes nothing, so a focused button or an open dropdown survives the tick. The Tools tab skips identical renders and carries typed form values (and focus) across the rebuilds that do happen.
   - Performance while reading: the Markdown preview no longer leaks a `ResizeObserver` per render (one session observer, moved to the newest preview); the note-hover handlers in the preview and editor run at most once per frame instead of measuring on every mousemove pixel; semantic-color alignment measures a text pair once instead of rescanning both ends for every visible line; and the conflict-marker scan skips files that contain no `<<<<<<<` at all.
+  - History and the side log's commit rows are keyboard rows now: one Tab stop with a roving tabindex, `↑`/`↓` (and `Home`/`End`) move between commits, and `Enter` or Space expands the focused one — the full Log already worked this way; the History tab could not be operated by keyboard at all. Focus stays on the same commit across the re-render an expansion causes, and the `?` card says so.
 
 ## 0.13.0 (2026-12-13)
 
