@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -178,7 +179,19 @@ func (w *Workspace) list() []*wsRepo {
 // repository grouped under its workspace). The summaries are computed once and reused
 // for both, so reporting details costs no extra Git work.
 func (w *Workspace) instanceInfo() (map[string]string, int, []RepoSummary) {
-	sums := w.summaries()
+	// From the same cached snapshot /ws/repos serves: a sibling scan (2s client timeout)
+	// must not rerun git status in every repository uncached, or a large workspace
+	// intermittently vanishes from the switcher and cannot be stopped.
+	var sums []RepoSummary
+	var snap struct {
+		Repos []RepoSummary `json:"repos"`
+	}
+	if err := json.Unmarshal(w.cachedSnapshot(context.Background()), &snap); err == nil {
+		sums = snap.Repos
+	}
+	if sums == nil {
+		sums = w.summaries()
+	}
 	repos := map[string]string{}
 	changes := 0
 	for _, s := range sums {
@@ -205,10 +218,17 @@ type RepoSummary struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// wsSummaryTimeout bounds one repository's status read in a workspace summary: without a
+// deadline a single hung git wedges every summary (and, through the snapshot cache's
+// semaphore, the whole /ws/repos answer).
+const wsSummaryTimeout = 10 * time.Second
+
 // summary reads a repository's branch, ahead/behind and change counts with one Git process.
 func (a *App) summary() RepoSummary {
 	var s RepoSummary
-	out, err := a.git("status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all")
+	ctx, cancel := context.WithTimeout(context.Background(), wsSummaryTimeout)
+	defer cancel()
+	out, err := a.gitContext(ctx, "status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all")
 	if err != nil {
 		s.Error = err.Error()
 		return s
@@ -296,8 +316,8 @@ func (w *Workspace) snapshot() []byte {
 }
 
 // cachedSnapshot is snapshot for /ws/repos: callers that arrive while one is being computed wait for
-// it, and an answer under wsFresh old is reused.
-func (w *Workspace) cachedSnapshot() []byte {
+// it (or give up when their request dies, returning nil), and an answer under wsFresh old is reused.
+func (w *Workspace) cachedSnapshot(ctx context.Context) []byte {
 	c := &w.snap
 	for {
 		c.mu.Lock()
@@ -309,8 +329,12 @@ func (w *Workspace) cachedSnapshot() []byte {
 		if c.wait != nil {
 			ch := c.wait
 			c.mu.Unlock()
-			<-ch
-			continue
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil
+			}
 		}
 		ch, gen := make(chan struct{}), c.gen
 		c.wait = ch
@@ -401,8 +425,13 @@ func (w *Workspace) routes() http.Handler {
 	mux := http.NewServeMux()
 	hostMux := w.host.mux()
 	mux.HandleFunc("/ws/repos", func(w2 http.ResponseWriter, r *http.Request) {
+		data := w.cachedSnapshot(r.Context())
+		if data == nil {
+			http.Error(w2, "request cancelled while computing the workspace summary", http.StatusServiceUnavailable)
+			return
+		}
 		w2.Header().Set("Content-Type", "application/json")
-		_, _ = w2.Write(w.cachedSnapshot())
+		_, _ = w2.Write(data)
 	})
 	// The other echo processes on this machine, so the switcher can reach repositories outside the workspace.
 	mux.HandleFunc("/ws/instances", w.host.handleInstances)

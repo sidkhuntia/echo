@@ -84,6 +84,27 @@ func TestResolveSnapshotsBeforeWholeFile(t *testing.T) {
 	}
 }
 
+// Stage lookups are keyed by cleaned paths; a caller path like "./c.txt" must resolve
+// the same conflict instead of being misreported as already resolved.
+func TestResolveSideNormalizesPaths(t *testing.T) {
+	a := cleanRepo(t)
+	commitFile(t, a, "c.txt", "base\n", "c")
+	gitIn(t, a, "switch", "-q", "-c", "side")
+	commitFile(t, a, "c.txt", "side\n", "side")
+	gitIn(t, a, "switch", "-q", "main")
+	commitFile(t, a, "c.txt", "main\n", "main")
+	if code, _ := post(t, a, "/api/git", map[string]any{"action": "merge", "from": "side"}); code == 200 {
+		t.Fatal("merge should conflict")
+	}
+	body := act(t, a, map[string]any{"action": "resolve:theirs", "paths": []string{"./c.txt"}})
+	if strings.Contains(body, "already resolved") {
+		t.Fatalf("./c.txt reported already resolved: %s", body)
+	}
+	if readFile(t, a, "c.txt") != "side\n" {
+		t.Errorf("c.txt = %q, want the theirs side", readFile(t, a, "c.txt"))
+	}
+}
+
 func TestFileRevServesConflictStages(t *testing.T) {
 	a := cleanRepo(t)
 	commitFile(t, a, "c.txt", "base\n", "c")

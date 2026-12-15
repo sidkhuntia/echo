@@ -170,6 +170,13 @@ func (a *App) resolveSide(side string, paths []string) (string, error) {
 			return "", err
 		}
 	}
+	// Normalize once: stage lookups below are keyed by cleaned paths (parseUnmerged cleans
+	// its keys), so a raw "./a.txt" would miss its stages and be misreported as resolved.
+	norm := make([]string, len(paths))
+	for i, p := range paths {
+		norm[i] = filepath.ToSlash(filepath.Clean(p))
+	}
+	paths = norm
 	if _, err := a.snapshotPaths(paths); err != nil {
 		return "", errors.New("could not snapshot before resolving: " + err.Error())
 	}
@@ -203,8 +210,18 @@ func (a *App) resolveSide(side string, paths []string) (string, error) {
 			} else {
 				keep = append(keep, p)
 			}
-		default:
+		case "content", "both-added":
 			checkout = append(checkout, p)
+		default:
+			// Both-deleted (only the base stage remains) resolves by removing it. Anything
+			// else is a shape checkout --ours/--theirs may not have a stage for: sending it
+			// to checkout would fail the batch mid-mutation, after earlier buckets ran.
+			// Partitioning happens before any mutation, so skip it here instead.
+			if len(nums) == 1 && nums[0] == 1 {
+				drop = append(drop, p)
+			} else {
+				skipped.WriteString(p + ": unrecognized conflict shape, skipped\n")
+			}
 		}
 	}
 	var out strings.Builder

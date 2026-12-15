@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -306,19 +307,22 @@ func newerThan(latest, current string) bool {
 	return false
 }
 
+var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
+
 func versionParts(v string) []int {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	parts := strings.SplitN(v, ".", 3)
-	if len(parts) != 3 {
+	// Strictly numeric triples: the tag feeds a URL and an env var below, so trailing
+	// junk ("1.2.3-rc1;…") must not validate.
+	m := versionRe.FindStringSubmatch(strings.TrimSpace(v))
+	if m == nil {
 		return nil
 	}
 	out := make([]int, 3)
-	for i, p := range parts {
-		n, err := strconv.Atoi(strings.SplitN(p, "-", 2)[0])
+	for i := 1; i <= 3; i++ {
+		n, err := strconv.Atoi(m[i])
 		if err != nil {
 			return nil
 		}
-		out[i] = n
+		out[i-1] = n
 	}
 	return out
 }
@@ -331,9 +335,14 @@ func latestRelease() (string, error) {
 		return "", fmt.Errorf("could not reach GitHub: %w", err)
 	}
 	defer res.Body.Close()
-	tag := res.Request.URL.Path[strings.LastIndex(res.Request.URL.Path, "/")+1:]
-	if versionParts(tag) == nil {
-		return "", fmt.Errorf("could not find the latest release (got %q)", res.Request.URL)
+	// The tag ends up in the script URL updateCmd executes, so the redirect chain must
+	// land https on this repository's tag page with a 200 — anything else is not a release
+	// page we would recognize.
+	final := res.Request.URL
+	tag := final.Path[strings.LastIndex(final.Path, "/")+1:]
+	if res.StatusCode != http.StatusOK || final.Scheme != "https" || final.Host != "github.com" ||
+		!strings.HasPrefix(final.Path, "/sidkhuntia/echo/releases/tag/") || versionParts(tag) == nil {
+		return "", fmt.Errorf("could not find the latest release (got %q)", final)
 	}
 	return strings.TrimPrefix(tag, "v"), nil
 }
@@ -401,9 +410,13 @@ func updateCmd() error {
 		cmd = exec.Command("brew", "upgrade", "sidkhuntia/tap/echo-desk")
 	} else {
 		// Download to a file first: in a pipe, a failed curl would hand sh an empty script that exits 0.
-		// The script prints its own progress, so no spinner here.
-		cmd = exec.Command("sh", "-c", `t=$(mktemp) || exit 1; curl -fsSL --proto '=https' --tlsv1.2 -o "$t" https://raw.githubusercontent.com/sidkhuntia/echo/main/install.sh && sh "$t"; rc=$?; rm -f "$t"; exit $rc`)
-		cmd.Env = append(os.Environ(), "INSTALL_DIR="+filepath.Dir(exe), "VERSION="+latest)
+		// The script comes from the release's own tag, not the mutable main branch — it is
+		// the one step of the update the tarball checksum cannot cover — and its URL rides
+		// in an env var, never interpolated into the shell string. The script prints its
+		// own progress, so no spinner here.
+		cmd = exec.Command("sh", "-c", `t=$(mktemp) || exit 1; curl -fsSL --proto '=https' --tlsv1.2 -o "$t" "$INSTALL_SCRIPT_URL" && sh "$t"; rc=$?; rm -f "$t"; exit $rc`)
+		cmd.Env = append(os.Environ(), "INSTALL_DIR="+filepath.Dir(exe), "VERSION="+latest,
+			"INSTALL_SCRIPT_URL=https://raw.githubusercontent.com/sidkhuntia/echo/v"+latest+"/install.sh")
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	err = cmd.Run()

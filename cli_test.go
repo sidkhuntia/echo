@@ -17,6 +17,20 @@ func TestNewerThan(t *testing.T) {
 	}
 }
 
+func TestVersionPartsStrict(t *testing.T) {
+	for _, bad := range []string{"1.2.3-rc1", "1.2.3;rm -rf", "1.2", "1.2.3.4", "v1.2.x", ""} {
+		if got := versionParts(bad); got != nil {
+			t.Errorf("versionParts(%q) = %v, want nil", bad, got)
+		}
+	}
+	for in, want := range map[string][]int{"1.2.3": {1, 2, 3}, "v0.10.0": {0, 10, 0}} {
+		got := versionParts(in)
+		if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+			t.Errorf("versionParts(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestResolveTarget(t *testing.T) {
 	list := []Instance{{Root: "/a", Port: 4100}, {Root: "/b", Port: 4101}}
 	if in, err := resolveTarget("4101", list); err != nil || in.Root != "/b" {
