@@ -203,11 +203,22 @@ func (a *App) handleRebasePlan(w http.ResponseWriter, r *http.Request) {
 		Commit
 		Message string `json:"message"`
 	}
+	// Every full message in one log call (the %x1e record convention parseCommits uses),
+	// instead of one git process per commit in the plan.
+	msgs := map[string]string{}
+	if out, err := a.git("log", "--reverse", "--format=%H%x1f%B%x1e", base+"..HEAD"); err == nil {
+		for _, rec := range strings.Split(out, "\x1e") {
+			h, msg, ok := strings.Cut(strings.TrimPrefix(rec, "\n"), "\x1f")
+			if ok {
+				msgs[strings.TrimSpace(h)] = strings.TrimRight(msg, "\n")
+			}
+		}
+	}
 	items := make([]planItem, len(plan))
 	for i, c := range plan {
 		items[i] = planItem{Commit: c, Message: c.Subject}
-		if out, err := a.git("log", "-1", "--format=%B", c.Hash); err == nil && strings.TrimSpace(out) != "" {
-			items[i].Message = strings.TrimRight(out, "\n")
+		if msg := msgs[c.Hash]; strings.TrimSpace(msg) != "" {
+			items[i].Message = msg
 		}
 	}
 	writeJSON(w, items)

@@ -1352,6 +1352,10 @@ type refsPart struct {
 	tags         []string
 	fetchedAt    int64
 	lastDiscard  *DiscardInfo
+	// unpushed caches markUnpushed's set, keyed by refsSig: enumerating it is O(unpushed
+	// history) per call, and every commit, fetch or ref move changes the signature.
+	unpushedSig string
+	unpushed    map[string]bool
 }
 
 func (a *App) fillRefs(status *GitStatus) {
@@ -1498,20 +1502,35 @@ func (a *App) markUnpushed(commits []Commit) {
 	if len(commits) == 0 {
 		return
 	}
+	a.refsMu.Lock()
+	sig := a.refs.refsSig
+	set, cached := a.refs.unpushed, sig != "" && a.refs.unpushedSig == sig
+	a.refsMu.Unlock()
+	if !cached {
+		set = a.unpushedSet()
+		a.refsMu.Lock()
+		a.refs.unpushed, a.refs.unpushedSig = set, sig
+		a.refsMu.Unlock()
+	}
+	for i := range commits {
+		commits[i].Unpushed = set[commits[i].Hash]
+	}
+}
+
+// unpushedSet enumerates the local commits no remote branch reaches.
+func (a *App) unpushedSet() map[string]bool {
+	local := map[string]bool{}
 	if remotes, err := a.git("remote"); err != nil || strings.TrimSpace(remotes) == "" {
-		return
+		return local
 	}
 	out, err := a.git("rev-list", "--branches", "--not", "--remotes")
 	if err != nil {
-		return
+		return local
 	}
-	local := map[string]bool{}
 	for _, h := range parseLines(out) {
 		local[h] = true
 	}
-	for i := range commits {
-		commits[i].Unpushed = local[commits[i].Hash]
-	}
+	return local
 }
 
 // Relation says how another ref stands against HEAD, so Merge and Rebase can preview what they will do.

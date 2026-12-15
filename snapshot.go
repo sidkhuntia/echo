@@ -64,12 +64,29 @@ func (a *App) snapshotPaths(paths []string) (string, error) {
 	}
 	// A path that is on neither the disk nor in HEAD (a staged new file deleted again, or a file a commit
 	// restore is about to bring back) has nothing to record, and git add would refuse it.
-	var add []string
+	var add, missing []string
 	for _, p := range paths {
 		if _, err := os.Lstat(filepath.Join(a.root, filepath.FromSlash(p))); err == nil {
 			add = append(add, p)
-		} else if out, err := a.gitEnv(env, "ls-files", "--", p); err == nil && strings.TrimSpace(out) != "" {
-			add = append(add, p)
+		} else {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		// One ls-files for every missing path instead of one process per path: discard-all
+		// on a large tree is hundreds of paths.
+		inHead := map[string]bool{}
+		if out, err := a.gitEnv(env, append([]string{"ls-files", "-z", "--"}, missing...)...); err == nil {
+			for _, p := range strings.Split(out, "\x00") {
+				if p != "" {
+					inHead[p] = true
+				}
+			}
+		}
+		for _, p := range missing {
+			if inHead[p] {
+				add = append(add, p)
+			}
 		}
 	}
 	if len(add) > 0 {
@@ -146,10 +163,21 @@ func (a *App) restoreDiscard() (string, error) {
 	if err != nil || ref == "" {
 		return "", errors.New("nothing to restore")
 	}
+	// One ls-tree instead of a cat-file per path. A file that did not exist in the working
+	// tree when it was discarded is absent from the snapshot tree and has nothing to bring back.
+	tree, err := a.git("ls-tree", "-r", "-z", "--name-only", ref)
+	if err != nil {
+		return "", fmt.Errorf("cannot list the snapshot: %w", err)
+	}
+	have := map[string]bool{}
+	for _, p := range strings.Split(tree, "\x00") {
+		if p != "" {
+			have[p] = true
+		}
+	}
 	var present []string
 	for _, p := range a.snapshotPathList(ref) {
-		// A file that did not exist in the working tree when it was discarded has nothing to bring back.
-		if _, err := a.git("cat-file", "-e", ref+":"+p); err == nil {
+		if have[p] {
 			present = append(present, p)
 		}
 	}

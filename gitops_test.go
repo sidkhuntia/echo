@@ -607,6 +607,22 @@ func TestLogMarksUnpushedCommits(t *testing.T) {
 	if !flags["local only"] || flags["init"] {
 		t.Errorf("flags = %v (head %s)", flags, pushed[:7])
 	}
+	// The unpushed set is cached by refs signature: refresh the status (which fills the
+	// signature), push, refresh again, and the mark must clear rather than serve the cache.
+	_ = request(a, "GET", "/api/git/status", "")
+	gitIn(t, a, "push", "-q", "origin", "main")
+	_ = request(a, "GET", "/api/git/status", "")
+	// A fresh variable: unmarshaling into the reused lg would keep the old true flags in
+	// reused slice elements, since absent JSON fields are left untouched.
+	var lg2 struct{ Commits []Commit }
+	_ = json.Unmarshal(request(a, "GET", "/api/history?ref=HEAD", "").Body.Bytes(), &lg2)
+	flags = map[string]bool{}
+	for _, c := range lg2.Commits {
+		flags[c.Subject] = c.Unpushed
+	}
+	if flags["local only"] {
+		t.Errorf("after push, flags = %v, want local only pushed", flags)
+	}
 }
 
 func TestStatusMarksMergedRemoteBranches(t *testing.T) {

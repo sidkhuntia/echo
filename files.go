@@ -738,11 +738,9 @@ func snippet(s string, at int) string {
 	return out
 }
 
-// safePath maps a repository-relative path to disk. It refuses absolute paths, "..", and any path
-// whose parent directory is a symlink leading out of the repository. The last element may itself
-// be a symlink: Git and delete/rename act on the link, not its target. To read or write through a
-// path, use safeContent.
-func (a *App) safePath(rel string) (string, error) {
+// cleanJoin maps a repository-relative path to disk, refusing absolute paths and ".."
+// escapes lexically. Symlinks are withinRoot's job.
+func (a *App) cleanJoin(rel string) (string, error) {
 	if rel == "" {
 		return a.root, nil
 	}
@@ -754,6 +752,21 @@ func (a *App) safePath(rel string) (string, error) {
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", errors.New("path escapes workspace")
 	}
+	return clean, nil
+}
+
+// safePath maps a repository-relative path to disk. It refuses absolute paths, "..", and any path
+// whose parent directory is a symlink leading out of the repository. The last element may itself
+// be a symlink: Git and delete/rename act on the link, not its target. To read or write through a
+// path, use safeContent.
+func (a *App) safePath(rel string) (string, error) {
+	if rel == "" {
+		return a.root, nil
+	}
+	clean, err := a.cleanJoin(rel)
+	if err != nil {
+		return "", err
+	}
 	if err := a.withinRoot(filepath.Dir(clean)); err != nil {
 		return "", err
 	}
@@ -761,22 +774,34 @@ func (a *App) safePath(rel string) (string, error) {
 }
 
 // safeContent is safePath for code that opens the file, so a symlink at the last element is
-// followed and must also stay inside the repository.
+// followed and must also stay inside the repository. It resolves the path once: when the
+// path itself exists, checking it covers the parent chain; only a path that does not exist
+// yet (a file about to be created) needs the parent check alone.
 func (a *App) safeContent(rel string) (string, error) {
-	p, err := a.safePath(rel)
+	clean, err := a.cleanJoin(rel)
 	if err != nil {
 		return "", err
 	}
-	if err := a.withinRoot(p); err != nil {
+	target := filepath.Dir(clean)
+	if _, err := os.Lstat(clean); err == nil {
+		target = clean
+	}
+	if err := a.withinRoot(target); err != nil {
 		return "", err
 	}
-	return p, nil
+	return clean, nil
+}
+
+// resolvedRoot is the repository's real location, resolved once per App (see App.realRoot).
+func (a *App) resolvedRoot() (string, error) {
+	a.realRootOnce.Do(func() { a.realRoot, a.realRootErr = filepath.EvalSymlinks(a.root) })
+	return a.realRoot, a.realRootErr
 }
 
 // withinRoot resolves symlinks in the longest prefix of p that exists and checks the result is
 // inside the repository's real location.
 func (a *App) withinRoot(p string) error {
-	root, err := filepath.EvalSymlinks(a.root)
+	root, err := a.resolvedRoot()
 	if err != nil {
 		// Fail closed when the root exists but cannot be resolved (a symlink loop, a dangling
 		// root): nothing under it can be shown to stay inside. A root that does not exist at
