@@ -7,7 +7,7 @@ import { hunkPatch } from './patch.js'
 import { openModal } from './ui.js'
 import { esc } from './base.js'
 
-export const review = { notes: [], kept: [], sel: null, editing: null, loaded: false, failed: false }
+export const review = { notes: [], kept: [], sel: null, editing: null, loaded: false, failed: false, focusKey: '' }
 
 // ---------- storage ----------
 export async function loadReview() {
@@ -396,9 +396,16 @@ export function renderNotesPane() {
   if (!review.notes.length) h += `<div class="empty"><b>No notes yet</b>Click the sign column of a diff line, pick lines by their numbers and press <kbd>c</kbd>, or select lines in the editor and use <b>Note</b>. Add a note to a whole file from its header.</div>`
   for (const [path, ns] of byFile) {
     h += `<div class="group-label qgroup"><span class="gname">${esc(path.split('/').pop())} <i>${esc(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')}</i></span><span class="count">${ns.length}</span></div>`
-    h += ns.map(n => `<div class="nrow${n.done ? ' done' : ''}" data-nid="${esc(n.id)}" title="${esc(noteRef(n))}"><span class="nline">${rowRange(n)}</span><span class="ntext">${esc(n.text)}</span><span class="nacts"><button class="hbtn icon" data-nedit title="Edit" aria-label="Edit note">✎</button><button class="hbtn icon" data-ndel title="Delete" aria-label="Delete note">✕</button></span></div>`).join('')
+    h += ns.map(n => `<div class="nrow${n.done ? ' done' : ''}" tabindex="-1" data-nid="${esc(n.id)}" title="${esc(noteRef(n))}"><span class="nline">${rowRange(n)}</span><span class="ntext">${esc(n.text)}</span><span class="nacts"><button class="hbtn icon" data-nedit title="Edit" aria-label="Edit note">✎</button><button class="hbtn icon" data-ndel title="Delete" aria-label="Delete note">✕</button></span></div>`).join('')
   }
+  // One roving Tab stop over the note rows (the Edit/Delete buttons keep their own stops);
+  // focus returns to the remembered note after a repaint.
+  const hadFocus = box.contains(document.activeElement) && !!document.activeElement?.dataset?.nid
   box.innerHTML = h
+  const rows = [...box.querySelectorAll('.nrow')]
+  if (!rows.some(el => el.dataset.nid === review.focusKey)) review.focusKey = rows[0]?.dataset.nid || ''
+  rows.forEach(el => el.tabIndex = el.dataset.nid === review.focusKey ? 0 : -1)
+  if (hadFocus) box.querySelector(`.nrow[data-nid="${CSS.escape(review.focusKey)}"]`)?.focus({ preventScroll: true })
 }
 
 export function initReview() {
@@ -419,11 +426,35 @@ export function initReview() {
     }
     const row = e.target.closest('.nrow')
     if (!row) return
+    review.focusKey = row.dataset.nid
     const n = review.notes.find(x => x.id === row.dataset.nid)
     if (!n) return
     if (e.target.closest('[data-nedit]')) return openNoteById(n.id)
     if (e.target.closest('[data-ndel]')) { review.notes = review.notes.filter(x => x.id !== n.id); return saveReview(n.path) }
     jumpToNote(n)
+  })
+  // Note rows are keyboard rows: arrows move between them (one roving Tab stop), and
+  // Enter/Space jumps to the note exactly as a plain click does. The Edit and Delete
+  // buttons keep their native behavior.
+  ctx.$('#notes')?.addEventListener('keydown', e => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return
+    if (e.target.closest('button, textarea, input')) return
+    const row = e.target.closest('.nrow')
+    if (!row) return
+    const rows = [...ctx.$('#notes').querySelectorAll('.nrow')]
+    const idx = rows.indexOf(row)
+    if (idx < 0) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault(); e.stopPropagation()
+      const j = Math.max(0, Math.min(rows.length - 1, e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1))
+      review.focusKey = rows[j].dataset.nid
+      rows.forEach(el => el.tabIndex = el.dataset.nid === review.focusKey ? 0 : -1)
+      rows[j].focus()
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); e.stopPropagation()
+      const n = review.notes.find(x => x.id === row.dataset.nid)
+      if (n) jumpToNote(n)
+    }
   })
   loadReview()
 }
