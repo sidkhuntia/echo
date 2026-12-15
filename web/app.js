@@ -57,7 +57,7 @@ const state = {
   widths: { tree: 272, git: 300 },
   // search: the Search rail. ran is the query and options the shown results came from; ctl aborts the one in flight.
   closed: [], recent: (() => { try { return JSON.parse(localStorage.getItem(storeKey('echo:recent'))) || [] } catch { return [] } })(),
-  search: { opts: { case: false, word: false, regex: false }, ran: null, res: null, err: '', ctl: null, timer: 0, closed: new Set() },
+  search: { opts: { case: false, word: false, regex: false }, ran: null, res: null, err: '', ctl: null, timer: 0, closed: new Set(), focusKey: '' },
 }
 const mod = e => e.metaKey || e.ctrlKey
 const typing = e => e.target.closest?.('input, textarea, select')
@@ -313,10 +313,17 @@ function renderSearch() {
   let h = ''
   for (const [path, ms] of files) {
     const closed = s.closed.has(path)
-    h += `<div class="group-label qgroup sgroup" data-path="${esc(path)}" title="${esc(path)}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${nameFirst(path)}</span><span class="count">${ms.length}</span></div>`
-    if (!closed) h += ms.map(m => `<div class="srow" data-path="${esc(path)}" data-line="${m.line}" title="${esc(path)}:${m.line}"><span class="sline">${m.line}</span><span class="stext">${markMatches(m.text.trimStart(), re)}</span></div>`).join('')
+    h += `<div class="group-label qgroup sgroup" tabindex="-1" data-k="g:${esc(path)}" data-path="${esc(path)}" title="${esc(path)}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${nameFirst(path)}</span><span class="count">${ms.length}</span></div>`
+    if (!closed) h += ms.map(m => `<div class="srow" tabindex="-1" data-k="r:${esc(path)}:${m.line}" data-path="${esc(path)}" data-line="${m.line}" title="${esc(path)}:${m.line}"><span class="sline">${m.line}</span><span class="stext">${markMatches(m.text.trimStart(), re)}</span></div>`).join('')
   }
+  // One roving Tab stop over file groups and match rows, as in the Changes rail; the
+  // remembered row wins, else the first. Focus returns to it after a re-render.
+  const hadFocus = box.contains(document.activeElement) && !!document.activeElement?.dataset?.k
   box.innerHTML = h
+  const keyRows = [...box.querySelectorAll('.sgroup, .srow')]
+  if (!keyRows.some(el => el.dataset.k === s.focusKey)) s.focusKey = keyRows[0]?.dataset.k || ''
+  keyRows.forEach(el => el.tabIndex = el.dataset.k === s.focusKey ? 0 : -1)
+  if (hadFocus) box.querySelector(`[data-k="${CSS.escape(s.focusKey)}"]`)?.focus({ preventScroll: true })
 }
 
 // The Changes rail follows VS Code: conflicts, then what is staged (HEAD → index), then what is not
@@ -3890,12 +3897,43 @@ document.querySelectorAll('.search-opts button').forEach(b => b.onclick = () => 
 $('#search-results').addEventListener('click', e => {
   const group = e.target.closest('.sgroup')
   if (group) {
+    state.search.focusKey = group.dataset.k
     const c = state.search.closed, p = group.dataset.path
     c.has(p) ? c.delete(p) : c.add(p)
     return renderSearch()
   }
   const row = e.target.closest('.srow')
-  if (row) openFile(row.dataset.path, { line: Number(row.dataset.line), find: state.search.ran })
+  if (row) { state.search.focusKey = row.dataset.k; openFile(row.dataset.path, { line: Number(row.dataset.line), find: state.search.ran }) }
+})
+// Search groups and match rows are keyboard rows, as in the Changes rail: arrows move,
+// Enter/Space activates exactly as a click does (open the file at the match, or fold the
+// file's group). Results rerun on status changes, and renderSearch restores focus by key.
+function focusSearchRow(idx) {
+  const rows = [...$('#search-results').querySelectorAll('.sgroup, .srow')]
+  if (!rows.length) return
+  idx = Math.max(0, Math.min(rows.length - 1, idx))
+  state.search.focusKey = rows[idx].dataset.k
+  rows.forEach(el => el.tabIndex = el.dataset.k === state.search.focusKey ? 0 : -1)
+  rows[idx].focus()
+}
+$('#search-results').addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  const el = e.target.closest('.srow') || e.target.closest('.sgroup')
+  if (!el) return
+  const rows = [...$('#search-results').querySelectorAll('.sgroup, .srow')]
+  const idx = rows.indexOf(el)
+  if (idx < 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault(); e.stopPropagation()
+    focusSearchRow(e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1)
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation()
+    if (el.classList.contains('sgroup')) {
+      const c = state.search.closed, p = el.dataset.path
+      c.has(p) ? c.delete(p) : c.add(p)
+      renderSearch()
+    } else openFile(el.dataset.path, { line: Number(el.dataset.line), find: state.search.ran })
+  }
 })
 // ---------- file menu ----------
 // Right-click a tree row: copy its name or path, or start a new file beside it. A folder creates inside itself.
