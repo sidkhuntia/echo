@@ -32,7 +32,7 @@ const state = {
   amending: false, fileView: false, fileIdx: 0, filePath: '',
   tree: [], treeExtra: [], ignKids: new Map(), ignoredFiles: new Set(), treeStale: true, tabs: [], active: -1, selected: '',
   status: null, changes: new Map(), folded: new Map(),
-  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(),
+  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '',
   diffFiles: [], diffSeq: 0, current: -1, hunk: -1, commit: '', returnTo: '', statusSeq: 0,
   // diffStale: the diff missed an update while Files mode was showing; it reloads on the way back to Review.
   diffStale: false, diffReady: Promise.resolve(), diffScroll: 0,
@@ -548,7 +548,7 @@ const allDirs = (node, out = []) => {
 // The tree draws only the rows in view (plus a margin) between two spacers, so a repository with
 // a hundred thousand files costs the same to scroll as one with a hundred. Use the same row size for the spacers and visible rows.
 const TREE_WINDOW_MIN = 400
-let treeRows = []
+let treeRows = [], treeRowKeys = []
 
 function renderTree() {
   if (state.rail !== 'files') return
@@ -562,28 +562,57 @@ function renderTree() {
     const at = n.toLowerCase().indexOf(filter)
     return at < 0 ? esc(n) : `${esc(n.slice(0, at))}<mark>${esc(n.slice(at, at + filter.length))}</mark>${esc(n.slice(at + filter.length))}`
   }
-  const rows = []
+  const rows = [], keys = []
   const render = (node, depth) => {
     for (const [n, d] of [...node.dirs].sort((a, b) => natural(a[0], b[0]))) {
       const o = isOpen(d)
-      rows.push(`<div class="tnode dir${d.ignored ? ' ignored' : ''}" draggable="true" data-dir="${esc(d.path)}" ${pad(depth)} title="${esc(d.path)}"><span class="tw">${o ? '▾' : '▸'}</span><svg class="i ic" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg><span class="nm">${esc(n)}</span>${d.changed ? `<span class="count">${d.changed}</span>` : ''}</div>`)
+      keys.push('d:' + d.path)
+      rows.push(`<div class="tnode dir${d.ignored ? ' ignored' : ''}" draggable="true" tabindex="-1" data-k="d:${esc(d.path)}" data-dir="${esc(d.path)}" ${pad(depth)} title="${esc(d.path)}"><span class="tw">${o ? '▾' : '▸'}</span><svg class="i ic" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg><span class="nm">${esc(n)}</span>${d.changed ? `<span class="count">${d.changed}</span>` : ''}</div>`)
       if (o) render(d, depth + 1)
     }
     for (const p of [...node.files].sort((a, b) => natural(basename(a), basename(b)))) {
       const c = state.changes.get(p)
-      rows.push(`<div class="tnode ${state.ignoredFiles.has(p) ? 'ignored ' : ''}${state.selected === p || open === p ? 'active' : ''}" draggable="true" data-path="${esc(p)}" ${pad(depth)} title="${esc(p)}"><span class="tw"></span><svg class="i ic" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg><span class="nm">${name(basename(p))}</span>${c ? codeTag(c) : ''}</div>`)
+      keys.push('f:' + p)
+      rows.push(`<div class="tnode ${state.ignoredFiles.has(p) ? 'ignored ' : ''}${state.selected === p || open === p ? 'active' : ''}" draggable="true" tabindex="-1" data-k="f:${esc(p)}" data-path="${esc(p)}" ${pad(depth)} title="${esc(p)}"><span class="tw"></span><svg class="i ic" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg><span class="nm">${name(basename(p))}</span>${c ? codeTag(c) : ''}</div>`)
     }
   }
   render(root, 0)
   treeRows = rows
+  treeRowKeys = keys
+  // The keyboard focus row: the remembered one if it still exists, else the open file's,
+  // else the first row. paintTreeWindow gives it the tree's one Tab stop.
+  if (!keys.includes(state.treeFocusKey)) state.treeFocusKey = (open && keys.includes('f:' + open)) ? 'f:' + open : keys[0] || ''
+  const hadFocus = $('#tree').contains(document.activeElement)
   paintTreeWindow(true)
+  if (hadFocus) focusTreeKey(state.treeFocusKey)
   syncTreeCollapse(root)
+}
+
+// focusTreeRow puts keyboard focus on a row by index, scrolling and repainting the window
+// when the row is outside it (large trees render only the rows near the scroll position).
+function focusTreeRow(idx) {
+  const box = $('#tree')
+  if (!treeRowKeys.length) return
+  idx = Math.max(0, Math.min(treeRowKeys.length - 1, idx))
+  state.treeFocusKey = treeRowKeys[idx]
+  const rowH = parseFloat(getComputedStyle(box).getPropertyValue('--tree-row')) || 20
+  const top = idx * rowH
+  if (top < box.scrollTop || top + rowH > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, top - box.clientHeight / 2)
+  paintTreeWindow(true)
+  box.querySelector(`.tnode[data-k="${CSS.escape(state.treeFocusKey)}"]`)?.focus({ preventScroll: true })
+}
+
+function focusTreeKey(key) {
+  const i = treeRowKeys.indexOf(key)
+  if (i >= 0) focusTreeRow(i)
 }
 
 function paintTreeWindow(force = false) {
   const box = $('#tree'), total = treeRows.length
   if (!total) { box.innerHTML = '<div class="empty">No path matches.</div>'; return }
-  if (total < TREE_WINDOW_MIN) { if (force) box.innerHTML = treeRows.join(''); return }
+  // One Tab stop for the whole tree (roving tabindex); the keydown handler below moves it.
+  const applyTabStop = () => box.querySelectorAll('.tnode').forEach(el => el.tabIndex = el.dataset.k === state.treeFocusKey ? 0 : -1)
+  if (total < TREE_WINDOW_MIN) { if (force) { box.innerHTML = treeRows.join(''); applyTabStop() } return }
   const rowHeight = parseFloat(getComputedStyle(box).getPropertyValue('--tree-row'))
   const maxTop = Math.max(0, total * rowHeight - (box.clientHeight || 600))
   if (box.scrollTop > maxTop) box.scrollTop = maxTop // a shorter list (filter, collapse) must not leave the window past its end
@@ -592,6 +621,7 @@ function paintTreeWindow(force = false) {
   if (!force && box.dataset.first === String(first) && box.dataset.last === String(last)) return
   box.dataset.first = first; box.dataset.last = last
   box.innerHTML = `<div style="height:${first * rowHeight}px"></div>${treeRows.slice(first, last).join('')}<div style="height:${(total - last) * rowHeight}px"></div>`
+  applyTabStop()
 }
 let treeFrame
 $('#tree').addEventListener('scroll', () => { cancelAnimationFrame(treeFrame); treeFrame = requestAnimationFrame(() => paintTreeWindow()) })
@@ -3860,11 +3890,46 @@ $('#file-menu').addEventListener('keydown', e => {
 document.addEventListener('mousedown', e => { if (!$('#file-menu').hidden && !e.target.closest('#file-menu')) closeFileMenu() })
 window.addEventListener('blur', closeFileMenu)
 
+$('#tree').addEventListener('mousedown', e => {
+  const r = e.target.closest('.tnode')
+  if (r) state.treeFocusKey = r.dataset.k // a drag start never reaches the click handler
+})
 $('#tree').addEventListener('click', e => {
   const dir = e.target.closest('.tnode.dir')
-  if (dir) return toggleDir(dir.dataset.dir)
+  if (dir) { state.treeFocusKey = dir.dataset.k; return toggleDir(dir.dataset.dir) }
   const row = e.target.closest('.tnode')
-  if (row) { state.selected = row.dataset.path; openFile(row.dataset.path) }
+  if (row) { state.treeFocusKey = row.dataset.k; state.selected = row.dataset.path; openFile(row.dataset.path) }
+})
+// The tree is a keyboard surface, as it is a mouse one: arrows move between the visible rows
+// (one roving Tab stop), Enter or Space activates the focused row exactly as a click does,
+// Right expands a folder, Left folds it or moves to its parent folder. Focus survives the
+// re-renders a status tick causes (renderTree restores it by row key).
+$('#tree').addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  const row = e.target.closest?.('.tnode')
+  if (!row) return
+  const idx = treeRowKeys.indexOf(row.dataset.k)
+  if (idx < 0) return
+  const handled = () => { e.preventDefault(); e.stopPropagation() }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    handled()
+    focusTreeRow(e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : treeRowKeys.length - 1)
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    handled()
+    if (row.dataset.dir) toggleDir(row.dataset.dir).then(() => focusTreeKey(state.treeFocusKey))
+    else { state.selected = row.dataset.path; openFile(row.dataset.path) }
+  } else if (e.key === 'ArrowRight' && row.dataset.dir) {
+    handled()
+    if (row.querySelector('.tw')?.textContent !== '▾') toggleDir(row.dataset.dir).then(() => focusTreeKey(state.treeFocusKey))
+  } else if (e.key === 'ArrowLeft') {
+    handled()
+    if (row.dataset.dir && row.querySelector('.tw')?.textContent === '▾') toggleDir(row.dataset.dir).then(() => focusTreeKey(state.treeFocusKey))
+    else {
+      const path = row.dataset.dir || row.dataset.path || ''
+      const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+      if (parent) focusTreeKey('d:' + parent)
+    }
+  }
 })
 $('#diff').addEventListener('click', e => {
   if (e.altKey) {
