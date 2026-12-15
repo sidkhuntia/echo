@@ -874,6 +874,31 @@ func TestConfigPostIsAPatch(t *testing.T) {
 	}
 }
 
+// Two Apps in one process (a workspace's repositories) share the config file: concurrent
+// patches to different fields must all survive, which needs the process-wide config lock,
+// not the old per-App one.
+func TestConfigConcurrentPatchesFromTwoApps(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := newApp(t.TempDir(), 6030)
+	b := newApp(t.TempDir(), 6030)
+	patches := []string{`{"vim":true}`, `{"gitPinned":true}`, `{"swapPanels":true}`, `{"showRail":true}`}
+	apps := []*App{a, b, a, b}
+	var wg sync.WaitGroup
+	for i, p := range patches {
+		wg.Add(1)
+		go func(app *App, body string) {
+			defer wg.Done()
+			if w := request(app, "POST", "/api/config", body); w.Code != 200 {
+				t.Errorf("post %s: %d %s", body, w.Code, w.Body)
+			}
+		}(apps[i], p)
+	}
+	wg.Wait()
+	if cfg := loadConfig(); !cfg.Vim || !cfg.GitPinned || !cfg.SwapPanels || !cfg.ShowRail {
+		t.Errorf("concurrent patches lost a field: %+v", cfg)
+	}
+}
+
 func TestConfigLayoutSettings(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := newApp(t.TempDir(), 6030)

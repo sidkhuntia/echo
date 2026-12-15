@@ -586,13 +586,28 @@ func (a *App) guard(next http.Handler) http.Handler {
 
 // handleConfig reads the config from disk and applies a POST as a patch onto the file, so echo
 // processes for different repositories, which share one config file, do not undo each other's settings.
+// configMu serializes this process's read-modify-write of the shared config file across
+// every App (a workspace's repositories share one file, §14) — the per-App a.mu could not,
+// and it also guarded the sig cache, so holding it across the request decode let a slow
+// POST body stall status lookups. The body is read before the lock; the lock covers only
+// the fast load→patch→save. Cross-process exclusion would need a lockfile; each process
+// reloads from disk per request, which bounds that race to simultaneous saves.
+var configMu sync.Mutex
+
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
-	// The lock serializes this process's read-modify-write of the file.
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	cfg := loadConfig()
+	var body []byte
 	if r.Method != http.MethodGet {
-		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		var err error
+		if body, err = io.ReadAll(r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	configMu.Lock()
+	defer configMu.Unlock()
+	cfg := loadConfig()
+	if body != nil {
+		if err := json.Unmarshal(body, &cfg); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -795,13 +810,18 @@ func (a *App) shutdown(why string) {
 	})
 }
 
+// badConfig is the malformed config content last preserved beside config.json.
+var badConfig []byte
+
 func loadConfig() Config {
 	cfg := Config{DiffMode: "unified", GutterBase: "head", Blame: "line", Panels: []string{"tree", "editor", "git"}, PanelSizes: map[string]int{},
 		Renames: true, WordDiff: true, Indent: "auto", FontSize: 13, IndentGuides: true, Sticky: true, AutoClose: true, Occurrences: true, WorkspaceBar: true, Trace: true}
 	data, err := os.ReadFile(configPath())
 	if err == nil {
-		if json.Unmarshal(data, &cfg) != nil {
-			// A hand edit with a syntax error: keep it, because the next setting change saves defaults over it.
+		if json.Unmarshal(data, &cfg) != nil && !bytes.Equal(data, badConfig) {
+			// A hand edit with a syntax error: keep it, because the next setting change saves
+			// defaults over it. Preserved once per distinct content, not on every load.
+			badConfig = data
 			_ = os.WriteFile(configPath()+".bad", data, 0o600)
 		}
 	}
