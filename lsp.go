@@ -293,10 +293,25 @@ func newLSPManager(root string) *lspManager {
 	return m
 }
 
+// close ends the manager's servers and deregisters it: a workspace that drops a
+// repository calls this, so rescans do not accumulate dead managers forever.
+func (m *lspManager) close() {
+	m.stopAll()
+	lspManagersMu.Lock()
+	for i, x := range lspManagers {
+		if x == m {
+			lspManagers = append(lspManagers[:i], lspManagers[i+1:]...)
+			break
+		}
+	}
+	lspManagersMu.Unlock()
+}
+
 // stopAllLSP ends every language server this process started, at once.
 func stopAllLSP() {
 	lspManagersMu.Lock()
 	list := lspManagers
+	lspManagers = nil
 	lspManagersMu.Unlock()
 	var wg sync.WaitGroup
 	for _, m := range list {

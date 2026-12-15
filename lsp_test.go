@@ -543,3 +543,26 @@ func TestSearchedDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestLSPManagerCloseDeregisters(t *testing.T) {
+	m := newLSPManager(t.TempDir())
+	lspManagersMu.Lock()
+	registered := false
+	for _, x := range lspManagers {
+		if x == m {
+			registered = true
+		}
+	}
+	lspManagersMu.Unlock()
+	if !registered {
+		t.Fatal("new manager is not in the registry")
+	}
+	m.close()
+	lspManagersMu.Lock()
+	defer lspManagersMu.Unlock()
+	for _, x := range lspManagers {
+		if x == m {
+			t.Error("closed manager is still registered")
+		}
+	}
+}

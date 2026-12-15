@@ -282,8 +282,7 @@ func main() {
 	var app *App
 	var handler http.Handler
 	if found := discoverRepos(root, wsDepth); !isRepoRoot(root) && len(found) > 0 {
-		ws := newWorkspace(root, bound, found)
-		ws.host.token = authToken
+		ws := newWorkspace(root, bound, found, authToken)
 		app, handler = ws.host, ws.routes()
 		fmt.Printf("echo workspace of %d repositories\n", len(found))
 	} else {

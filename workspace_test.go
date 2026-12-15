@@ -52,7 +52,7 @@ func testWorkspace(t *testing.T) (*Workspace, *httptest.Server) {
 	write(filepath.Join(root, "node_modules", "pkg", ".git", "HEAD"), "ref: refs/heads/main\n")
 
 	found := discoverRepos(root, 1)
-	ws := newWorkspace(root, 6030, found)
+	ws := newWorkspace(root, 6030, found, "")
 	srv := httptest.NewServer(ws.routes())
 	t.Cleanup(srv.Close)
 	// The guard admits the listener's own host; tests run with the token check off.
@@ -318,5 +318,25 @@ func TestTraceDefaultsOn(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if !loadConfig().Trace {
 		t.Error("the change trace should be shown unless turned off")
+	}
+}
+
+// Children copy the host's token when setRepos creates them, so newWorkspace must receive
+// it before the first setRepos — a child created with an empty token would fail open if
+// its mux were ever served without the host guard.
+func TestWorkspaceChildrenInheritTokenAtCreation(t *testing.T) {
+	dir := t.TempDir()
+	child := filepath.Join(dir, "child")
+	if err := os.Mkdir(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := newWorkspace(dir, 6030, []string{child}, "secret-token")
+	if ws.host.token != "secret-token" {
+		t.Fatalf("host token = %q, want secret-token", ws.host.token)
+	}
+	for _, r := range ws.repos {
+		if r.app != ws.host && r.app.token != "secret-token" {
+			t.Errorf("repo %s token = %q, want the host token from creation", r.ID, r.app.token)
+		}
 	}
 }

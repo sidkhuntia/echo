@@ -98,9 +98,13 @@ func repoID(root, repo string) string {
 	return strings.ReplaceAll(filepath.ToSlash(rel), "/", "~")
 }
 
-func newWorkspace(root string, port int, found []string) *Workspace {
+func newWorkspace(root string, port int, found []string, token string) *Workspace {
 	w := &Workspace{root: root, depth: wsDepth, byID: map[string]*wsRepo{}}
 	w.host = newApp(root, port)
+	// The host's token is set before setRepos creates the child Apps (which copy it):
+	// children created with an empty token would fail open if one's mux were ever served
+	// without the host guard. The guard wraps the workspace's routes, so this was latent.
+	w.host.token = token
 	w.host.noGit = true
 	w.host.ws = w
 	w.host.skipRel = w.isRepoRel
@@ -123,7 +127,7 @@ func (w *Workspace) setRepos(found []string) {
 	}
 	for root, r := range old {
 		if !kept[root] && r.app != w.host {
-			go r.app.lsp.stopAll()
+			go r.app.lsp.close()
 		}
 	}
 	w.repos, w.byID = nil, map[string]*wsRepo{filesID: {ID: filesID, Name: "Workspace files", Root: w.root, app: w.host, mux: w.host.mux()}}
