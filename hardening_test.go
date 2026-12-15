@@ -91,11 +91,44 @@ func TestDiscardCanBeRestored(t *testing.T) {
 	if got := readFile(t, a, "keep.txt"); got != "one\n2\nthree\n" {
 		t.Errorf("keep.txt = %q after restore", got)
 	}
-	if a.lastDiscard() != nil {
-		t.Error("restored snapshot should be gone")
+	// The restore first snapshot the post-discard state, so it remains as the newest
+	// snapshot (the captured one is dropped): restoring again swaps back instead of
+	// the current files having been overwritten unrecoverably.
+	if a.lastDiscard() == nil {
+		t.Fatal("pre-restore snapshot should remain")
 	}
+	if _, err := a.restoreDiscard(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, a, "keep.txt"); got != "one\ntwo\n" {
+		t.Errorf("keep.txt = %q after swap-back, want the post-discard state", got)
+	}
+}
+
+func TestRestoreDiscardWithNothingSavedFails(t *testing.T) {
+	a := testRepo(t)
 	if _, err := a.restoreDiscard(); err == nil {
 		t.Error("restoring with nothing saved should fail")
+	}
+}
+
+// A discarded directory restores as a subtree, not as zero files with the snapshot dropped.
+func TestRestoreDiscardRestoresDirectory(t *testing.T) {
+	a := testRepo(t)
+	writeFile(t, a, "dirsub/f1.txt", "one\n")
+	writeFile(t, a, "dirsub/nested/f2.txt", "two\n")
+	if _, err := a.discard([]string{"dirsub"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, a, "dirsub/f1.txt") != "<missing>" {
+		t.Fatal("discard did not remove the directory")
+	}
+	msg, err := a.restoreDiscard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "Restored 1 file") || readFile(t, a, "dirsub/f1.txt") != "one\n" || readFile(t, a, "dirsub/nested/f2.txt") != "two\n" {
+		t.Errorf("restore = %q, f1 = %q, f2 = %q; want the directory back", msg, readFile(t, a, "dirsub/f1.txt"), readFile(t, a, "dirsub/nested/f2.txt"))
 	}
 }
 

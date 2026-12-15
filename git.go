@@ -702,26 +702,35 @@ func (a *App) discard(paths []string, worktree bool) (string, error) {
 	if _, err := a.snapshotPaths(paths); err != nil {
 		return "", fmt.Errorf("could not snapshot before discarding: %w", err)
 	}
-	out, err := a.git(append([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, paths...)...)
+	// Trackedness by index membership, directory prefixes included: an untracked directory
+	// is named by ls-files only through the files under it, so membership of the path
+	// itself misclassifies it as tracked and the restore below fails on the pathspec.
+	out, err := a.git(append([]string{"ls-files", "--cached", "-z", "--"}, paths...)...)
 	if err != nil {
 		return "", err
 	}
-	untracked := map[string]bool{}
-	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
-			untracked[p] = true
+	inIndex := map[string]bool{}
+	for _, e := range strings.Split(out, "\x00") {
+		for p := e; p != ""; {
+			inIndex[p] = true
+			i := strings.LastIndex(p, "/")
+			if i < 0 {
+				break
+			}
+			p = p[:i]
 		}
 	}
 	var tracked, extra []string
 	for _, p := range paths {
-		if untracked[filepath.ToSlash(filepath.Clean(p))] {
-			extra = append(extra, p)
-		} else {
+		if inIndex[filepath.ToSlash(filepath.Clean(p))] {
 			tracked = append(tracked, p)
+		} else {
+			extra = append(extra, p)
 		}
 	}
 	if len(extra) > 0 {
-		if out, err := a.gitCombined(append([]string{"clean", "-f", "-q", "--"}, extra...)...); err != nil {
+		// -d so an untracked directory itself is removed, not only the files under it.
+		if out, err := a.gitCombined(append([]string{"clean", "-f", "-d", "-q", "--"}, extra...)...); err != nil {
 			return out, err
 		}
 	}

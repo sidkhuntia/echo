@@ -163,25 +163,44 @@ func (a *App) restoreDiscard() (string, error) {
 	if err != nil || ref == "" {
 		return "", errors.New("nothing to restore")
 	}
-	// One ls-tree instead of a cat-file per path. A file that did not exist in the working
-	// tree when it was discarded is absent from the snapshot tree and has nothing to bring back.
-	tree, err := a.git("ls-tree", "-r", "-z", "--name-only", ref)
-	if err != nil {
-		return "", fmt.Errorf("cannot list the snapshot: %w", err)
-	}
-	have := map[string]bool{}
-	for _, p := range strings.Split(tree, "\x00") {
-		if p != "" {
-			have[p] = true
-		}
-	}
+	paths := a.snapshotPathList(ref)
+	// Which of those paths the snapshot tree actually holds, in one pathspec-limited
+	// ls-tree (literal pathspecs, so a glob-named file matches only itself). A path counts
+	// as present when a listed leaf is the path or lives under it — a discarded directory
+	// restores as a subtree, as the old per-path cat-file -e accepted tree entries; a file
+	// that did not exist when it was discarded is absent and has nothing to bring back.
 	var present []string
-	for _, p := range a.snapshotPathList(ref) {
-		if have[p] {
-			present = append(present, p)
+	if len(paths) > 0 {
+		tree, err := a.git(append([]string{"ls-tree", "-r", "-z", "--name-only", ref, "--"}, paths...)...)
+		if err != nil {
+			return "", fmt.Errorf("cannot list the snapshot: %w", err)
+		}
+		have := map[string]bool{}
+		for _, e := range strings.Split(tree, "\x00") {
+			for p := e; p != ""; {
+				have[p] = true
+				i := strings.LastIndex(p, "/")
+				if i < 0 {
+					break
+				}
+				p = p[:i]
+			}
+		}
+		for _, p := range paths {
+			if have[p] {
+				present = append(present, p)
+			}
 		}
 	}
 	if len(present) > 0 {
+		// Snapshot what is on disk now before overwriting it: restoring clobbers current
+		// files, and the captured snapshot is dropped below, so edits made since the
+		// discard would otherwise be destroyed unrecoverably (§21's snapshot-first rule).
+		// The new snapshot becomes the newest; restoring again swaps back. (Files the
+		// first restore created are not removed by the swap-back: restore only writes.)
+		if _, err := a.snapshotPaths(present); err != nil {
+			return "", fmt.Errorf("cannot snapshot current files before restoring: %w", err)
+		}
 		if out, err := a.gitCombined(append([]string{"restore", "--source=" + ref, "--worktree", "--"}, present...)...); err != nil {
 			return out, err
 		}
