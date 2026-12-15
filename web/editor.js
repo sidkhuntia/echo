@@ -18,10 +18,13 @@ export function charW() {
   if (!cw) { const x = document.createElement('canvas').getContext('2d'); x.font = getComputedStyle(ed()).font; cw = x.measureText('0000000000').width / 10 }
   return cw
 }
-// The textarea's left padding is a stylesheet constant; reading it back through
-// getComputedStyle on every paint could force a style flush after the previous paint's writes.
+// The textarea's left padding comes from the stylesheet (72px, or 242px while the blame
+// gutter widens it); reading it back through getComputedStyle on every paint could force a
+// style flush after the previous paint's writes, so it is cached per blame state.
+let padBlame = null
 export function padLeft() {
-  if (!padL) padL = parseFloat(getComputedStyle(ed()).paddingLeft)
+  const blame = ctx.$('.stage')?.classList.contains('blame-on')
+  if (!padL || padBlame !== blame) { padL = parseFloat(getComputedStyle(ed()).paddingLeft); padBlame = blame }
   return padL
 }
 

@@ -282,5 +282,5 @@ export function init() {
     else c().gitAction({ action: 'pull', strategy: b.dataset.pl })
   })
   document.addEventListener('click', e => { if (!e.target.closest('#pull-menu, #pull-more')) togglePullMenu(false) })
-  c().$('#pull-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { togglePullMenu(false); c().$('#pull-more').focus({ preventScroll: true }) } })
+  c().$('#pull-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); togglePullMenu(false); c().$('#pull-more').focus({ preventScroll: true }) } })
 }

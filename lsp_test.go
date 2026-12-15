@@ -566,3 +566,13 @@ func TestLSPManagerCloseDeregisters(t *testing.T) {
 		}
 	}
 }
+
+func TestReadFrameLongHeaderLine(t *testing.T) {
+	// A header line longer than the reader's buffer arrives as ReadSlice fragments; the
+	// frame must still parse (the cap is on the total, not fatal at the buffer size).
+	r := bufio.NewReader(strings.NewReader("X-Long: " + strings.Repeat("X", 5000) + "\r\nContent-Length: 2\r\n\r\n{}"))
+	got, err := readFrame(r)
+	if err != nil || string(got) != "{}" {
+		t.Fatalf("readFrame = %q, %v; want {}", got, err)
+	}
+}

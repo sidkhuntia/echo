@@ -620,16 +620,24 @@ const (
 func readFrame(r *bufio.Reader) ([]byte, error) {
 	n := -1
 	left := maxHeaderBytes
+	var line []byte
 	for {
-		line, err := r.ReadSlice('\n')
-		if err != nil {
-			return nil, err
-		}
-		left -= len(line)
+		// Accumulate fragments: ReadSlice returns ErrBufferFull pieces for a line longer
+		// than the buffer instead of the line, and only the total is capped.
+		frag, err := r.ReadSlice('\n')
+		left -= len(frag)
 		if left < 0 {
 			return nil, errors.New("oversized frame header")
 		}
+		line = append(line, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		s := strings.TrimSpace(string(line))
+		line = line[:0]
 		if s == "" {
 			break
 		}

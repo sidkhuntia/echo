@@ -1708,7 +1708,9 @@ $('#md').addEventListener('mousemove', e => {
   // stream would otherwise redo for every pixel of pointer travel.
   mdHoverRaf = requestAnimationFrame(() => {
     mdHoverRaf = 0
-    const e = mdHoverEv, view = $('#md'), tab = view.shownTab, doc = view.querySelector('.md-doc'), add = doc?.querySelector('.md-add')
+    const e = mdHoverEv
+    if (!e) return // the pointer left before this frame ran (mouseleave clears the event)
+    const view = $('#md'), tab = view.shownTab, doc = view.querySelector('.md-doc'), add = doc?.querySelector('.md-add')
     if (!add || !tab) return
     // The block under the pointer: the smallest one whose rows contain it (a list item, not its list).
     let best = null
@@ -1720,7 +1722,7 @@ $('#md').addEventListener('mousemove', e => {
     add.hidden = false
   })
 })
-$('#md').addEventListener('mouseleave', () => { const add = $('#md .md-add'); if (add) add.hidden = true })
+$('#md').addEventListener('mouseleave', () => { mdHoverEv = null; const add = $('#md .md-add'); if (add) add.hidden = true })
 $('#md').addEventListener('click', e => {
   const tab = $('#md').shownTab
   if (!tab) return
@@ -3302,7 +3304,7 @@ async function ensureBlame(tab) {
   if (tab === activeTab()) { paintGutter(); paintBlameGhost() }
 }
 
-let charWidth = 0, edPadL = 0, edTabSize = 0
+let charWidth = 0, edPadL = 0, edTabSize = 0, edPadBlame = null
 function paintBlameGhost() {
   const g = $('#blame-ghost'), ed = $('#editor'), tab = activeTab()
   const b = state.mode === 'file' && blameInline() && ed.classList.contains('active') && freshBlame(tab)
@@ -3320,6 +3322,9 @@ function paintBlameGhost() {
   g.textContent = uncommitted(c) ? 'You · not committed yet' : `${c.author}, ${ago(c.time)} · ${c.summary}`
   // A wrapped line puts the caret somewhere inside the block, so its place is measured, not counted.
   const spot = state.wrap ? caretSpot(tab, line - 1, pos - start) : { x: cols * charWidth, y: 0 }
+  // Padding depends on the blame gutter (72px vs 242px), so the cache is keyed by its state.
+  const padBlame = $('.stage').classList.contains('blame-on')
+  if (edPadBlame !== padBlame) { edPadL = 0; edPadBlame = padBlame }
   g.style.left = (edPadL || (edPadL = parseFloat(getComputedStyle(ed).paddingLeft))) + spot.x + 36 - ed.scrollLeft + 'px'
   g.style.top = top + spot.y + 'px'
   g.hidden = false
@@ -4613,7 +4618,9 @@ $('#editor').addEventListener('mousemove', e => {
   // One hover computation per frame; the raw stream would rebuild the notes map per pixel.
   edHoverRaf = requestAnimationFrame(() => {
     edHoverRaf = 0
-    const e = edHoverEv, tab = activeTab(), ed = $('#editor')
+    const e = edHoverEv
+    if (!e) return // the pointer left before this frame ran (mouseleave clears the event)
+    const tab = activeTab(), ed = $('#editor')
     if (state.mode !== 'file' || !tab || tab.binary || !ed.classList.contains('active')) return hideNoteHover()
     const rect = ed.getBoundingClientRect(), gw = state.blameGutter ? 230 : 60
     if (e.clientX - rect.left > gw) return hideNoteHover()
@@ -4625,7 +4632,7 @@ $('#editor').addEventListener('mousemove', e => {
     noteHover.hidden = false
   })
 })
-$('#editor').addEventListener('mouseleave', e => { if (e.relatedTarget !== noteHover) hideNoteHover() })
+$('#editor').addEventListener('mouseleave', e => { edHoverEv = null; if (e.relatedTarget !== noteHover) hideNoteHover() })
 noteHover.addEventListener('mouseleave', e => { if (e.relatedTarget !== $('#editor')) hideNoteHover() })
 noteHover.addEventListener('mousedown', e => e.preventDefault())
 noteHover.addEventListener('click', () => { hideNoteHover(); R.noteOnEditorLine(hoverLine) })
@@ -4897,7 +4904,7 @@ $('#push-menu').addEventListener('click', e => {
   else if (p) forcePush(p === 'lease')
 })
 document.addEventListener('click', e => { if (!e.target.closest('#push-menu, #push-more')) togglePushMenu(false) })
-$('#push-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { togglePushMenu(false); $('#push-more').focus({ preventScroll: true }) } })
+$('#push-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); togglePushMenu(false); $('#push-more').focus({ preventScroll: true }) } })
 setInterval(renderTracking, 30000)
 $('#merge').onclick = () => G.integrate($('#branch-select').value, 'merge')
 $('#rebase').onclick = () => G.integrate($('#branch-select').value, 'rebase')
@@ -4957,7 +4964,7 @@ function trapTab(e, sel) {
 document.addEventListener('keydown', e => {
   const tab = e.target.closest?.('[role="tab"]')
   if (!tab || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
-  const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]:not(:disabled)')]
+  const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]:not(:disabled)')].filter(el => !el.closest('[hidden]'))
   const i = tabs.indexOf(tab)
   const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
   e.preventDefault()

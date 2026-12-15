@@ -143,12 +143,13 @@ type App struct {
 	// stateMu serializes the page's per-repository JSON documents (review notes, drafts).
 	stateMu sync.Mutex
 	sigs    map[string]fileSig
-	// realRoot is the symlink-resolved root, computed once: withinRoot re-resolves it for
-	// every path check, which on each status poll over many changed files is thousands of
-	// redundant realpath walks. The root never changes for an App's lifetime.
-	realRoot     string
-	realRootErr  error
-	realRootOnce sync.Once
+	// realRoot is the symlink-resolved root, cached after the first successful resolution:
+	// withinRoot re-resolves it for every path check, which on each status poll over many
+	// changed files is thousands of redundant realpath walks. Failures are not cached (see
+	// resolvedRoot), so a transient failure cannot lock the App out until restart.
+	realRootMu  sync.Mutex
+	realRoot    string
+	realRootErr error
 	// refs caches the slow half of the status; see refsPart.
 	refsMu    sync.Mutex
 	refs      refsPart

@@ -1361,8 +1361,9 @@ type refsPart struct {
 	tags         []string
 	fetchedAt    int64
 	lastDiscard  *DiscardInfo
-	// unpushed caches markUnpushed's set, keyed by refsSig: enumerating it is O(unpushed
-	// history) per call, and every commit, fetch or ref move changes the signature.
+	// unpushed caches markUnpushed's set, keyed by refsSig plus the remote list:
+	// enumerating it is O(unpushed history) per call, and every commit, fetch or ref
+	// move changes the signature (remote adds change only the list).
 	unpushedSig string
 	unpushed    map[string]bool
 }
@@ -1511,35 +1512,46 @@ func (a *App) markUnpushed(commits []Commit) {
 	if len(commits) == 0 {
 		return
 	}
+	// Keyed by refsSig plus the remote list: refsSig covers ref moves (commits, fetches)
+	// but not `git remote add`, which changes only config — and the signatures themselves
+	// refresh on the status poll's fillRefs cadence, so a mark can lag a ref move by one
+	// poll on this path. A failed enumeration is not cached (an empty set would stick).
 	a.refsMu.Lock()
-	sig := a.refs.refsSig
-	set, cached := a.refs.unpushed, sig != "" && a.refs.unpushedSig == sig
+	key := a.refs.refsSig + "\x00" + strings.Join(a.refs.remotes, "\x00")
+	set, cached := a.refs.unpushed, a.refs.refsSig != "" && a.refs.unpushedSig == key
 	a.refsMu.Unlock()
 	if !cached {
-		set = a.unpushedSet()
-		a.refsMu.Lock()
-		a.refs.unpushed, a.refs.unpushedSig = set, sig
-		a.refsMu.Unlock()
+		var ok bool
+		if set, ok = a.unpushedSet(); ok {
+			a.refsMu.Lock()
+			a.refs.unpushed, a.refs.unpushedSig = set, key
+			a.refsMu.Unlock()
+		}
 	}
 	for i := range commits {
 		commits[i].Unpushed = set[commits[i].Hash]
 	}
 }
 
-// unpushedSet enumerates the local commits no remote branch reaches.
-func (a *App) unpushedSet() map[string]bool {
+// unpushedSet enumerates the local commits no remote branch reaches. ok is false when the
+// enumeration itself failed, so the caller does not cache the empty result.
+func (a *App) unpushedSet() (map[string]bool, bool) {
 	local := map[string]bool{}
-	if remotes, err := a.git("remote"); err != nil || strings.TrimSpace(remotes) == "" {
-		return local
+	remotes, err := a.git("remote")
+	if err != nil {
+		return local, false
+	}
+	if strings.TrimSpace(remotes) == "" {
+		return local, true // no remotes: nothing is unpushed, and that answer is stable
 	}
 	out, err := a.git("rev-list", "--branches", "--not", "--remotes")
 	if err != nil {
-		return local
+		return local, false
 	}
 	for _, h := range parseLines(out) {
 		local[h] = true
 	}
-	return local
+	return local, true
 }
 
 // Relation says how another ref stands against HEAD, so Merge and Rebase can preview what they will do.

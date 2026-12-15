@@ -792,9 +792,18 @@ func (a *App) safeContent(rel string) (string, error) {
 	return clean, nil
 }
 
-// resolvedRoot is the repository's real location, resolved once per App (see App.realRoot).
+// resolvedRoot is the repository's real location. A successful resolution is cached; a
+// failed one is retried next call, and a cached path that has since vanished (the root was
+// reached through a symlink that was repointed mid-session) is re-resolved instead of
+// trusted forever.
 func (a *App) resolvedRoot() (string, error) {
-	a.realRootOnce.Do(func() { a.realRoot, a.realRootErr = filepath.EvalSymlinks(a.root) })
+	a.realRootMu.Lock()
+	defer a.realRootMu.Unlock()
+	if a.realRoot == "" {
+		a.realRoot, a.realRootErr = filepath.EvalSymlinks(a.root)
+	} else if _, err := os.Stat(a.realRoot); err != nil {
+		a.realRoot, a.realRootErr = filepath.EvalSymlinks(a.root)
+	}
 	return a.realRoot, a.realRootErr
 }
 
