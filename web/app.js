@@ -32,7 +32,7 @@ const state = {
   amending: false, fileView: false, fileIdx: 0, filePath: '',
   tree: [], treeExtra: [], ignKids: new Map(), ignoredFiles: new Set(), treeStale: true, tabs: [], active: -1, selected: '',
   status: null, changes: new Map(), folded: new Map(),
-  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '', branchFocusKey: '',
+  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '', branchFocusKey: '', queueFocusKey: '',
   diffFiles: [], diffSeq: 0, current: -1, hunk: -1, commit: '', returnTo: '', statusSeq: 0,
   // diffStale: the diff missed an update while Files mode was showing; it reloads on the way back to Review.
   diffStale: false, diffReady: Promise.resolve(), diffScroll: 0,
@@ -373,6 +373,13 @@ const skelRows = (widths = [72, 54, 84, 62, 48]) => `<div class="skel-list" aria
 const skelDiffHTML = () => `<div class="skel-diff" aria-busy="true"><div class="skel-file"><div class="skel-head"><div class="skel-row" style="width:180px"></div></div><div class="skel-code">${[64, 82, 48, 76, 58, 70].map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div></div></div>`
 const errCardHTML = (title, body) => `<div class="inline-err" role="alert"><b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}</div>`
 
+// Whether keyboard focus is on a keyed Changes row or group header right now (renderQueue
+// restores it by key after a rebuild).
+function hadQueueFocus(q) {
+  const a = document.activeElement
+  return !!a?.dataset?.k && q.contains(a)
+}
+
 function renderQueue() {
   const q = $('#queue')
   const all = [...state.changes.values()]
@@ -403,7 +410,7 @@ function renderQueue() {
       sec === 'staged' ? iconBtn('unstage', ICON.minus, 'Unstage') : iconBtn('stage', ICON.plus, sec === 'merge' ? 'Mark resolved (stage)' : 'Stage'),
     ].join('')
     const st = sec === 'staged' ? c.index : sec === 'work' ? c.work : null
-    return `<div class="qrow${state.qsel.has(qkey(sec, c.path)) ? ' picked' : ''}" data-path="${esc(c.path)}" data-sec="${sec}" title="${esc(c.path)}${st && !st.binary ? `  +${st.added} −${st.deleted}` : ''}">
+    return `<div class="qrow${state.qsel.has(qkey(sec, c.path)) ? ' picked' : ''}" tabindex="-1" data-k="${esc(qkey(sec, c.path))}" data-path="${esc(c.path)}" data-sec="${sec}" title="${esc(c.path)}${st && !st.binary ? `  +${st.added} −${st.deleted}` : ''}">
       ${sideTag(c, sec)}<span class="qpath">${nameFirst(c.path)}</span>
       <span class="qacts">${acts}</span>
       <span class="qmeta">${churnBar(st, most)}</span>
@@ -415,12 +422,22 @@ function renderQueue() {
     const rows = list.filter(g.has)
     if (!rows.length) continue
     const closed = state.qClosed.has(g.sec)
-    h += `<div class="group-label qgroup" data-sec="${g.sec}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${g.label}</span><span class="gacts">${bulk[g.sec]}</span><span class="gstat">${groupStat(rows, g.sec)}</span><span class="count">${rows.length}</span></div>`
+    h += `<div class="group-label qgroup" tabindex="-1" data-k="group:${g.sec}" data-sec="${g.sec}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${g.label}</span><span class="gacts">${bulk[g.sec]}</span><span class="gstat">${groupStat(rows, g.sec)}</span><span class="count">${rows.length}</span></div>`
     if (!closed) h += rows.map(c => row(c, g.sec)).join('')
   }
   const html = h || `<div class="empty">No changed path matches “${esc(filter)}”.</div>`
   // A status tick that changes nothing must not rebuild the rows under the pointer or keyboard.
   if (q.dataset.html !== html) { q.dataset.html = html; q.innerHTML = html }
+  // One roving Tab stop across group headers and rows (see the queue keydown handler); the
+  // remembered row wins, else the row the review is on, else the first.
+  const keyRows = [...q.querySelectorAll('.qgroup, .qrow')]
+  if (!keyRows.some(el => el.dataset.k === state.queueFocusKey)) {
+    const cur = currentPath(), sc = scope()
+    const at = keyRows.find(el => el.classList.contains('qrow') && el.dataset.path === cur && (sc === 'head' || secScope(el.dataset.sec) === sc)) || keyRows[0]
+    state.queueFocusKey = at?.dataset.k || ''
+  }
+  keyRows.forEach(el => el.tabIndex = el.dataset.k === state.queueFocusKey ? 0 : -1)
+  if (hadQueueFocus(q)) q.querySelector(`[data-k="${CSS.escape(state.queueFocusKey)}"]`)?.focus({ preventScroll: true })
   markQueueCurrent()
 }
 
@@ -3788,6 +3805,7 @@ $('#queue').addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act
   const group = e.target.closest('.qgroup')
   if (group) {
+    state.queueFocusKey = group.dataset.k
     const sec = group.dataset.sec
     if (act === 'stage-all') stageIn(sec, groupPaths(sec))
     else if (act === 'unstage-all') unstage(groupPaths(sec))
@@ -3797,6 +3815,7 @@ $('#queue').addEventListener('click', e => {
   }
   const row = e.target.closest('.qrow')
   if (!row) return
+  state.queueFocusKey = row.dataset.k
   const { path, sec } = row.dataset
   // A row's own button acts on the whole pick when the row is part of it.
   const batch = () => state.qsel.size > 1 && state.qsel.has(qkey(sec, path)) ? pickedIn(sec) : [path]
@@ -3806,6 +3825,38 @@ $('#queue').addEventListener('click', e => {
   else if (act === 'discard') discard(batch(), true)
   else if (act === 'open') openFile(path)
   else if (!pick(e, sec, path)) goTo(path, sec)
+})
+// Changes rows and group headers are keyboard rows (one roving Tab stop over both): arrows
+// move, Enter/Space activates exactly as a plain click does — go to the file's diff, or fold
+// its group. The buttons inside a row keep their native behavior, and ⌘/Shift-click picking
+// stays a mouse gesture.
+function focusQueueRow(idx) {
+  const rows = [...$('#queue').querySelectorAll('.qgroup, .qrow')]
+  if (!rows.length) return
+  idx = Math.max(0, Math.min(rows.length - 1, idx))
+  state.queueFocusKey = rows[idx].dataset.k
+  rows.forEach(el => el.tabIndex = el.dataset.k === state.queueFocusKey ? 0 : -1)
+  rows[idx].focus()
+}
+$('#queue').addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  if (e.target.closest('button')) return
+  const el = e.target.closest('.qrow') || e.target.closest('.qgroup')
+  if (!el) return
+  const rows = [...$('#queue').querySelectorAll('.qgroup, .qrow')]
+  const idx = rows.indexOf(el)
+  if (idx < 0) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault(); e.stopPropagation()
+    focusQueueRow(e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1)
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation()
+    if (el.classList.contains('qgroup')) {
+      const sec = el.dataset.sec
+      state.qClosed.has(sec) ? state.qClosed.delete(sec) : state.qClosed.add(sec)
+      renderQueue()
+    } else goTo(el.dataset.path, el.dataset.sec)
+  }
 })
 $('#queue').addEventListener('dblclick', e => {
   const row = e.target.closest('.qrow')
