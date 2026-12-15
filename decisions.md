@@ -769,3 +769,9 @@ Local branches reachable from `HEAD` (`for-each-ref --merged HEAD`) get `merged:
 - **Accepted:** loading shows skeleton rows, and errors show an inline message (`.inline-err`), in place of blank panes and raw text.
 - **Accepted:** the palette groups results (Recent, Changed, Files; Commands after `>`), and its footer names the Enter action. It fades in and out over 160 ms, and a palette that is fading out is inert and counts as closed, so ⌘K reopens it and typed keys never land in it.
 - **Default:** sidebar rows are 28 px, and the sidebar is 248 px at 820 px and below. Under `(pointer: coarse)` the title bar is 52 px and interactive targets are at least 40 px.
+
+## 28. Watrian hardening pass (2026-12-16)
+
+- **Accepted:** CI proves the `go.mod` minimum as well as the release toolchain. §26 kept the two versions apart on purpose (release builds pin `.go-version`; source builders may use the older `go.mod` version), but only the newer one was ever tested, so a standard-library call added after the minimum would pass CI and break a source build. The matrix gains an Ubuntu leg on the `go.mod` version; keep the leg's version in step with `go.mod` when the minimum moves.
+- **Default:** `install.sh` fails early naming a missing `curl` or `tar`, applies the same HTTPS/TLS floor to the latest-release redirect lookup as to the downloads, validates an explicit `VERSION=` before building URLs from it, and hashes with `sha256sum` when present (the Linux standard) instead of assuming macOS's `shasum`. CI runs `sh -n install.sh`.
+- **Default:** local GoReleaser snapshots run the same `go vet` the CI gate does, before `go test`, so a snapshot cannot publish what CI would refuse.

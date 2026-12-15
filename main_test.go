@@ -104,6 +104,46 @@ func TestParseNumstat(t *testing.T) {
 	}
 }
 
+func TestParseSubmodules(t *testing.T) {
+	// `git submodule status`: the first character is the state, and a clean submodule's is a
+	// space, which is why the parser must not trim lines the way parseLines does.
+	in := " 0123456789abcdef0123456789abcdef0123 libs/one (v1.2.0)\n" +
+		"-98fedcba98765432109876543210fedcba98 libs/two\n" +
+		"+11223344556677889900112233445566778899 libs/three (heads/main)\n" +
+		"Udeadbeefdeadbeefdeadbeefdeadbeefdead libs/four\n" +
+		"short\n"
+	got := parseSubmodules(in)
+	want := []Submodule{
+		{Path: "libs/one", Hash: "0123456789abcdef0123456789abcdef0123", State: "ok", Detail: "v1.2.0"},
+		{Path: "libs/two", Hash: "98fedcba98765432109876543210fedcba98", State: "uninitialized"},
+		{Path: "libs/three", Hash: "11223344556677889900112233445566778899", State: "modified", Detail: "heads/main"},
+		{Path: "libs/four", Hash: "deadbeefdeadbeefdeadbeefdeadbeefdead", State: "conflict"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestSubmodulesRouteOnPlainRepo(t *testing.T) {
+	a := testRepo(t)
+	w := request(a, "GET", "/api/submodules", "")
+	if w.Code != 200 {
+		t.Fatalf("GET /api/submodules: %d %s", w.Code, w.Body)
+	}
+	var got []Submodule
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v (%s)", err, w.Body)
+	}
+	if len(got) != 0 {
+		t.Errorf("plain repo has no submodules, got %+v", got)
+	}
+}
+
 func TestParseCommits(t *testing.T) {
 	got := parseCommits("abc123full\x1fabc123\x1fp1 p2\x1fHEAD -> main, tag: v1\x1fAda Lovelace\x1f1700000000\x1ffix:\ttabs in subject\x1e\nroot\x1fr\x1f\x1f\x1fB\x1f1\x1fFirst\x1e\nbad\x1e")
 	if len(got) != 2 {

@@ -16,16 +16,28 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
+        include:
+          # The minimum in go.mod (decisions §26): source builders may use it, so CI must prove the
+          # code still builds and passes there, not only on the release toolchain in .go-version.
+          - os: ubuntu-latest
+            go: "1.26.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: ${{ !matrix.go }}
         with:
           go-version-file: .go-version
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: ${{ matrix.go }}
+        with:
+          go-version: ${{ matrix.go }}
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
       - run: node --test web/*.test.mjs
+      - name: install.sh syntax
+        run: sh -n install.sh
       - name: Vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

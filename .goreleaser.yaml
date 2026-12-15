@@ -4,6 +4,7 @@ project_name: echo-desk
 
 before:
   hooks:
+    - go vet ./...
     - go test ./...
 
 builds:

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Watrian hardening pass.**
+  - CI now also builds and tests on the Go minimum named in `go.mod` (1.26.9), not only on the release toolchain (`.go-version`, 1.27.5), so a newer-standard-library call cannot pass CI and break a source build (§28).
+  - `install.sh` checks for `curl`/`tar` up front, enforces HTTPS on the latest-release lookup too, validates an explicit `VERSION=` instead of failing with a confusing 404, and prefers `sha256sum` over `shasum` where both exist. CI syntax-checks the script with `sh -n`.
+  - GoReleaser's local hooks now run `go vet` before the tests, matching the CI gate a local snapshot previously skipped.
+  - Tests: `parseSubmodules` (the untrimmed leading-space status of a clean submodule) and the `/api/submodules` route on a plain repository are now covered.
+
 ## 0.13.0 (2026-12-13)
 
 - **A calmer workspace.**
