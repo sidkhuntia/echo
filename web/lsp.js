@@ -5,6 +5,7 @@
 // installed, running or failed and offers install commands to copy. echo never runs them.
 import { ctx } from './ctx.js'
 import { overlay } from './highlight.js'
+import { esc } from './base.js'
 
 // ---------- positions ----------
 // position turns a text offset into the line and character a language server asks for.
@@ -219,9 +220,6 @@ export function initLsp() {
 // Settings → Languages. The page lists every server echo can use, says whether each is installed,
 // running or failed, and for the ones that are not working shows install commands to copy. Nothing
 // here runs a command: the user pastes it into their own terminal and presses Recheck.
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ESC[c])
-
 // stateView says what to show for one server: a tone (ok, warn, err, busy, idle), a short label, and
 // a sentence. group is the server's language group, so an unneeded alternative reads as optional.
 export function stateView(srv, group = [srv]) {

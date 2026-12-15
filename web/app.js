@@ -23,7 +23,7 @@ import * as FO from './fileops.js'
 import { commands } from './commands.js'
 import { wordRanges, pairRuns, injectMarks } from './wordiff.js'
 import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H } from './graph.js'
-import { BASE, WS_ID, withBase, storeKey } from './base.js'
+import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
 import * as TD from './tabdrag.js'
 import * as MC from './multicursor.js'
 
@@ -76,7 +76,6 @@ const api = async (url, opts) => {
   return data
 }
 const post = (url, body) => api(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const basename = p => p.slice(p.lastIndexOf('/') + 1)
 const dirname = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
 const nameFirst = p => `<b>${esc(basename(p))}</b>${dirname(p) ? ` <i>${esc(dirname(p))}</i>` : ''}`

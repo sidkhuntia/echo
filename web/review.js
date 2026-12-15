@@ -5,9 +5,9 @@ import { ctx } from './ctx.js'
 import { newId, noteRef, notesText, reviewPrompt, quoteFor } from './notes.js'
 import { hunkPatch } from './patch.js'
 import { openModal } from './ui.js'
+import { esc } from './base.js'
 
 export const review = { notes: [], kept: [], sel: null, editing: null, loaded: false, failed: false }
-const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
 
 // ---------- storage ----------
 export async function loadReview() {

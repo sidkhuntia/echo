@@ -1,7 +1,8 @@
 // The workspace overview: every repository's branch and change counts, and every changed file.
 // Opening a repository navigates to /r/<id>/, where the usual echo page runs.
+import { esc } from './base.js'
+
 const $ = s => document.querySelector(s)
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const basename = p => p.slice(p.lastIndexOf('/') + 1)
 const dirname = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
 const store = {
