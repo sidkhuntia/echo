@@ -25,6 +25,7 @@ import { wordRanges, pairRuns, injectMarks } from './wordiff.js'
 import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H, capRefs, graphOverflow } from './graph.js'
 import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
 import * as TD from './tabdrag.js'
+import * as EC from './editor-chrome.js'
 import * as MC from './multicursor.js'
 import { notify } from './notify.js'
 import { initCommitBox } from './commitbox.js'
@@ -1550,7 +1551,7 @@ async function openFile(path, { line = 0, fromReview = false, find: hit = null }
   if (line && !activeTab().binary) placeCaret(line)
   if (hit) showFind(hit.q, hit, false)
   else if (find.open) paintFind()
-  setStatus(fromReview ? `${path} — Esc returns to review` : path)
+  if (fromReview) setStatus(`${path} — Esc returns to review`) // otherwise the tab and the status bar items already say which file
 }
 
 function placeCaret(line) {
@@ -1571,7 +1572,7 @@ function placeCaret(line) {
 async function closeTab(i, force = false) {
   const t = state.tabs[i]
   if (t.content !== t.saved && !force) {
-    const ok = await ask({ title: 'Close without saving', kicker: 'unsaved', tone: 'danger', ok: 'Discard edits', html: `<p><b>${esc(t.path)}</b> has changes that were never saved.</p>` })
+    const ok = await ask({ title: 'Close without saving', tone: 'danger', ok: 'Discard edits', html: `<p><b>${esc(t.path)}</b> has changes that were never saved.</p>` })
     if (!ok || state.tabs[i] !== t) return
   }
   // The caret and scroll of the tab on screen live in the textarea until it is switched away from.
@@ -1598,7 +1599,28 @@ async function reopenClosedTab() {
 }
 
 function renderTabs() {
-  $('#tabs').innerHTML = state.tabs.map((t, i) => `<div class="tab ${i === state.active && state.mode === 'file' ? 'active' : ''} ${t.content !== t.saved ? 'dirty' : ''}" data-i="${i}" draggable="true" title="${esc(t.path)}"><span>${esc(basename(t.path))}</span><button class="x" data-close="${i}" title="Close" aria-label="Close ${esc(basename(t.path))}"><span aria-hidden="true">×</span></button></div>`).join('')
+  const el = $('#tabs'), hadFocus = el.contains(document.activeElement)
+  const labels = EC.tabLabels(state.tabs.map(t => t.path))
+  const on = state.mode === 'file' ? state.active : -1
+  el.innerHTML = state.tabs.map((t, i) => {
+    const dirty = t.content !== t.saved, l = labels[i], cur = i === on
+    return `<div class="tab${cur ? ' active' : ''}${dirty ? ' dirty' : ''}" role="tab" id="tab-${i}" aria-selected="${cur}" tabindex="${i === (on < 0 ? 0 : on) ? 0 : -1}" data-i="${i}" draggable="true" title="${esc(t.path)}" aria-label="${esc(l.name)}${l.dir ? ' in ' + esc(l.dir) : ''}${dirty ? ', unsaved changes' : ''}"><span class="tab-name">${esc(l.name)}</span>${l.dir ? `<span class="tab-dir">${esc(l.dir)}</span>` : ''}<button class="x" data-close="${i}" tabindex="${cur ? 0 : -1}" title="Close" aria-label="Close ${esc(l.name)}"><span aria-hidden="true">×</span></button></div>`
+  }).join('')
+  if (hadFocus) el.querySelector('.tab[tabindex="0"]')?.focus({ preventScroll: true })
+  el.querySelector('.tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+}
+
+function activateTab(i) {
+  if (i < 0 || i >= state.tabs.length) return
+  state.active = i; state.selected = state.tabs[i].path; state.returnTo = ''
+  setMode('file'); renderTabs(); renderTree()
+}
+
+// With no file open the editor offers the files you had open last as one-click starts.
+function emptyEditorHTML() {
+  const recent = state.recent.filter(p => !state.tabs.some(t => t.path === p)).concat(state.recent.filter(p => state.tabs.some(t => t.path === p))).slice(0, 5)
+  const list = recent.length ? `<div class="empty-actions" role="group" aria-label="Recent files">${recent.map(p => `<button class="btn sm" data-recent="${esc(p)}" title="${esc(p)}">${esc(basename(p))}</button>`).join('')}</div>` : ''
+  return `<div class="empty"><b>No file open</b>Press <kbd>⌘K</kbd> to find one, or pick a file in the sidebar.${list}</div>`
 }
 
 let shownTab = null
@@ -1615,14 +1637,14 @@ function renderEditor() {
     b.classList.toggle('on', on)
     b.setAttribute('aria-selected', String(on))
   })
-  $('#file-history').hidden = !file || !tab || !state.status?.git
+  // Save keeps its slot (disabled until there is something to save) so the bar never shifts when a file turns dirty.
   $('#blame-toggle').hidden = !editing || !state.status?.git
-  $('#file-more').hidden = !editing
+  $('#file-more').hidden = !file || !tab
   $('#blame-toggle').classList.toggle('on', state.blameGutter)
   $('#blame-toggle').setAttribute('aria-pressed', String(!!state.blameGutter))
   $('.stage').classList.toggle('blame-on', editing && state.blameGutter)
   if (editing) ensureBlame(tab)
-  paintBlameGhost()
+  $('#blame-ghost').hidden = true // painted again below, once the textarea holds this tab
   $('#file-path').innerHTML = tab ? `${dirname(tab.path) ? `<i>${esc(dirname(tab.path))}/</i>` : ''}<b>${esc(basename(tab.path))}</b>` : ''
   $('#file-crumb').hidden = !file || !tab
   $('#stage-count').textContent = text ? `${lineCount(tab)} lines${tab.content !== tab.saved ? ' · unsaved' : ''}` : ''
@@ -1643,9 +1665,10 @@ function renderEditor() {
     ed.setSelectionRange(at, at)
     ed.scrollTop = tab.scroll || 0
   } else if (editing && $('#editor').value !== tab.content) $('#editor').value = tab.content
+  paintBlameGhost()
   if (file && !text) {
     $('#highlight').innerHTML = !tab
-      ? `<div class="empty"><b>No file open</b>Press <kbd>⌘K</kbd> or pick a file from the sidebar.</div>`
+      ? emptyEditorHTML()
       : Pv.IMAGE.test(tab.path) ? Pv.imageViewHTML(tab)
       : tab.tooLarge ? `<div class="empty"><b>File too large to edit</b>${(tab.size / 1048576).toFixed(1)} MB. <button class="btn sm" data-open-ext>Open in default app</button></div>`
       : `<div class="empty"><b>Binary file</b>Not shown. <button class="btn sm" data-open-ext>Open in default app</button></div>`
@@ -1657,8 +1680,6 @@ function renderEditor() {
   if (editing) Lsp.refresh()
   paintFind()
   Ed.onRender()
-  $('#open-ext').hidden = !file || !tab
-  $('#note-add').hidden = !text
   FO.paintSide()
 }
 
@@ -2090,8 +2111,8 @@ function showFind(q, opts, focus = true) {
   const box = $('#find-input')
   box.value = find.q
   document.querySelectorAll('#findbar [data-fopt]').forEach(b => b.setAttribute('aria-pressed', find.opts[b.dataset.fopt]))
+  revealMatch() // unhides the bar: a hidden field cannot take focus
   if (focus) { box.focus(); box.select() }
-  revealMatch()
   return true
 }
 
@@ -3593,12 +3614,18 @@ function paintBlameGhost() {
   const cols = [...text.slice(start, nl < 0 ? undefined : nl)].reduce((n, ch) => ch === '\t' ? n + tw - n % tw : n + 1, 0)
   if (!charWidth) { const cx = document.createElement('canvas').getContext('2d'); cx.font = getComputedStyle(ed).font; charWidth = cx.measureText('0000000000').width / 10 }
   g.textContent = uncommitted(c) ? 'You · not committed yet' : `${c.author}, ${ago(c.time)} · ${c.summary}`
-  // A wrapped line puts the caret somewhere inside the block, so its place is measured, not counted.
-  const spot = state.wrap ? caretSpot(tab, line - 1, pos - start) : { x: cols * charWidth, y: 0 }
+  // The ghost sits after the last character of the line; a wrapped line's end is measured, not counted.
+  const spot = state.wrap ? caretSpot(tab, line - 1, (nl < 0 ? text.length : nl) - start) : { x: cols * charWidth, y: 0 }
   // Padding depends on the blame gutter (72px vs 242px), so the cache is keyed by its state.
   const padBlame = $('.stage').classList.contains('blame-on')
   if (edPadBlame !== padBlame) { edPadL = 0; edPadBlame = padBlame }
-  g.style.left = (edPadL || (edPadL = parseFloat(getComputedStyle(ed).paddingLeft))) + spot.x + 36 - ed.scrollLeft + 'px'
+  const left = (edPadL || (edPadL = parseFloat(getComputedStyle(ed).paddingLeft))) + spot.x + 36 - ed.scrollLeft
+  // Clamp to what is visible: the stage minus the scrollbar and minimap. Too little room, or the line's end
+  // scrolled out of sight, hides the ghost rather than printing it over code or past the edge.
+  const room = $('.stage').clientWidth - left - ($('.stage').classList.contains('mm-on') ? 104 : 22)
+  if (room < 120 || left < 0) { g.hidden = true; return }
+  g.style.maxWidth = room + 'px'
+  g.style.left = left + 'px'
   g.style.top = top + spot.y + 'px'
   g.hidden = false
 }
@@ -4430,14 +4457,29 @@ $('#tabs').addEventListener('contextmenu', e => {
     { label: 'Copy path', run: () => copyText(t.path) },
   ], e.clientX, e.clientY, basename(t.path))
 })
-$('#open-ext').onclick = () => { const t = activeTab(); if (t) FO.openExternal(t.path, lineAtCaret()) }
-$('#highlight').addEventListener('click', e => { if (e.target.closest('[data-open-ext]') && activeTab()) FO.openDefault(activeTab().path) })
+$('#highlight').addEventListener('click', e => {
+  const r = e.target.closest('[data-recent]')
+  if (r) return openFile(r.dataset.recent)
+  if (e.target.closest('[data-open-ext]') && activeTab()) FO.openDefault(activeTab().path)
+})
 const lineAtCaret = () => { const ed = $('#editor'); return ed.classList.contains('active') ? ed.value.slice(0, ed.selectionStart).split('\n').length : 0 }
 $('#tabs').addEventListener('click', e => {
   const close = e.target.closest('[data-close]')
   if (close) return closeTab(+close.dataset.close)
   const tab = e.target.closest('.tab')
-  if (tab) { state.active = +tab.dataset.i; state.selected = state.tabs[state.active]?.path || state.selected; state.returnTo = ''; setMode('file'); renderTree() }
+  if (tab) activateTab(+tab.dataset.i)
+})
+$('#tabs').addEventListener('auxclick', e => {
+  const tab = e.target.closest('.tab')
+  if (tab && e.button === 1) { e.preventDefault(); closeTab(+tab.dataset.i) }
+})
+$('#tabs').addEventListener('keydown', e => {
+  const tab = e.target.closest('.tab')
+  if (!tab || e.target !== tab || e.metaKey || e.altKey || e.ctrlKey) return
+  const i = +tab.dataset.i, to = EC.nextTab(i, state.tabs.length, e.key)
+  if (to >= 0) { e.preventDefault(); activateTab(to); $('#tabs .tab[tabindex="0"]')?.focus() }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateTab(i) }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); closeTab(i) }
 })
 document.querySelectorAll('#md-switch button').forEach(b => b.onclick = () => setPreview(b.dataset.md === 'preview'))
 $('#md').addEventListener('click', e => {
@@ -4938,7 +4980,6 @@ $('#gutter').addEventListener('click', e => {
   if (n) return R.openNoteById(n.dataset.nid)
   const b = e.target.closest('.gbl[data-hash]'); if (b) showCommitInLog(b.dataset.hash)
 })
-$('#note-add').onclick = () => R.addEditorNote()
 
 // ---------- note icon over the line numbers ----------
 // Pointing at a line number in the editor shows a small speech bubble there; clicking it writes a note
@@ -4978,7 +5019,6 @@ noteHover.addEventListener('mouseleave', e => { if (e.relatedTarget !== $('#edit
 noteHover.addEventListener('mousedown', e => e.preventDefault())
 noteHover.addEventListener('click', () => { hideNoteHover(); R.noteOnEditorLine(hoverLine) })
 $('#editor').addEventListener('scroll', hideNoteHover)
-$('#file-history').onclick = () => { const t = activeTab(); if (t) openFileHistory(t.path) }
 $('#blame-toggle').onclick = () => { state.blameGutter = !state.blameGutter; renderEditor(); paintGutter() }
 // Wrapping changes every line's width and height, so the measured offsets belong to the old mode and
 // are dropped. The stacked diff reads the same class, so Review wraps too.
@@ -5028,13 +5068,21 @@ $('#delete-file').onclick = () => {
   if (p) FO.remove(p, false); else setStatus('Select a file first')
 }
 $('#save').onclick = () => saveFile()
-// The editor's secondary actions live in one menu. The buttons stay in the page (the editor shows and hides
-// them by file type); the menu lists the ones that apply and presses them.
+// Every secondary file action lives in this one menu (EC.fileActions decides what is on it); in a Markdown
+// preview the editing-only ones stay in, disabled, so nothing is lost to a mode.
 $('#file-more').onclick = e => {
-  e.stopPropagation()
-  const items = [['#note-add', 'Add a note for the agent…', '⌘⌥M'], ['#open-ext', 'Open in another app…'], ['#file-history', 'File history'], ['#blame-toggle', 'Blame'], ['#eol', 'Line endings'], ['#json-format', 'Format JSON']]
-    .map(([sel, label, kbd]) => ({ b: $(sel), label, kbd })).filter(x => x.b && !x.b.hidden)
-    .map(({ b, label, kbd }) => ({ label: b.id === 'eol' ? `${label}: ${b.textContent.trim()} — convert` : label, kbd, ...(b.id === 'blame-toggle' ? { checked: b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true' } : {}), run: () => b.click() }))
+  const t = activeTab()
+  if (!t) return
+  const text = !t.binary && !t.tooLarge, editing = text && !(isMarkdown(t.path) && t.preview)
+  const run = {
+    note: () => R.addEditorNote(),
+    open: () => FO.openExternal(t.path, lineAtCaret()),
+    history: () => openFileHistory(t.path),
+    blame: () => $('#blame-toggle').click(),
+    json: () => Ed.formatJSON(false),
+  }
+  const items = EC.fileActions({ hasTab: true, text, editing, git: !!state.status?.git, blame: state.blameGutter, json: /\.(json|webmanifest)$/i.test(t.path) })
+    .map(a => ({ ...a, run: run[a.id] }))
   O.openMenu(e.currentTarget, items, { align: 'end', label: 'File actions' })
 }
 $('#refresh').onclick = refreshAll
@@ -5349,7 +5397,7 @@ $('#diff-collapse').onclick = () => {
 }
 document.querySelectorAll('.layout-switch button').forEach(b => b.onclick = () => setDiffMode(b.dataset.layout))
 for (const id of ['#diff-from', '#diff-to', '#diff-commit']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') loadDiff() })
-initTablists() // arrows move and activate, roving tabindex, aria-selected (web/tablist.js)
+initTablists() // arrows move and activate, roving tabindex, aria-selected (web/tablist.js); the file tabs handle their own keys
 let helpLayer = null
 const helpOpen = () => !!helpLayer && !helpLayer.closed
 const closeHelp = () => { O.closeLayer(helpLayer); helpLayer = null }
@@ -5410,6 +5458,7 @@ document.addEventListener('keydown', e => {
     }
     else if (e.altKey && e.code === 'KeyM') { if (inEditor()) { e.preventDefault(); R.addEditorNote() } }
     else if (e.altKey && e.code === 'KeyT') { e.preventDefault(); reopenClosedTab() }
+    else if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab' && state.mode === 'file' && state.tabs.length > 1) { e.preventDefault(); activateTab(EC.nextTab(state.active, state.tabs.length, e.shiftKey ? 'prev' : 'next')) }
     else if (e.altKey && e.code === 'KeyF') { if (inEditor()) { e.preventDefault(); const sel = editorSelection(); showFind(sel || null, sel ? { ...find.opts, regex: false } : undefined); Rp.toggleReplace(true) } }
     else if (k === 'f' && !e.altKey) { if (inEditor()) { e.preventDefault(); const sel = editorSelection(); showFind(sel || null, sel ? { ...find.opts, regex: false } : undefined) } }
     else if (k === 'g' && find.open && inEditor()) { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1) }

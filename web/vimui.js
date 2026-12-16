@@ -3,6 +3,7 @@
 import { ctx } from './ctx.js'
 import { newVim, feed } from './vim.js'
 import { replaceRange } from './edit.js'
+import { statusbar } from './statusbar.js'
 
 let vs = newVim()
 const ed = () => ctx.$('#editor')
@@ -12,11 +13,12 @@ const LABEL = { normal: 'NORMAL', insert: 'INSERT', visual: 'VISUAL', vline: 'V-
 
 function indicator() {
   syncTab()
-  const el = ctx.$('#vim-mode-badge')
-  if (!el) return
   const show = on()
-  el.hidden = !show
-  if (show) el.textContent = `-- ${LABEL[vs.mode]} --${vs.count || vs.op ? ` ${vs.count}${vs.op || ''}` : ''}`
+  // The mode lives in the status bar (ed-vim); the old corner badge stays hidden.
+  const el = ctx.$('#vim-mode-badge')
+  if (el) el.hidden = true
+  if (show) statusbar.set('ed-vim', { text: `${LABEL[vs.mode]}${vs.count || vs.op ? ` ${vs.count}${vs.op || ''}` : ''}`, title: 'Vim mode', side: 'right', order: 30, modes: ['file'], priority: 1 })
+  else statusbar.clear('ed-vim')
   ed().style.caretColor = show && vs.mode !== 'insert' ? 'transparent' : ''
   paintCursor()
 }

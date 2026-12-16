@@ -43,7 +43,6 @@
 .lsp-where { margin-top: var(--sp-5); }
 
 /* A status message that opens the setup page. */
-#status.lsp-link { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 @media (max-width: 620px) {
   .lsp-opt code { flex-basis: 100%; }

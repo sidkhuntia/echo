@@ -203,20 +203,17 @@
         <span id="log-summary" class="summary"></span>
       </div>
       <div id="file-bar" class="bar-group" hidden>
-        <div id="tabs" class="tabs"></div>
-        <div id="md-switch" class="seg" role="tablist" title="Markdown: rendered or source (⌘⇧V)" hidden>
-          <button data-md="preview" role="tab">Preview</button>
-          <button data-md="edit" role="tab">Edit</button>
+        <div id="tabs" class="tabs" role="tablist" aria-label="Open files"></div>
+        <div class="fb-actions">
+          <div id="md-switch" class="seg" role="tablist" title="Markdown: rendered or source (⌘⇧V)" hidden>
+            <button data-md="preview" role="tab">Preview</button>
+            <button data-md="edit" role="tab">Edit</button>
+          </div>
+          <span id="stage-count" class="summary"></span>
+          <button id="blame-toggle" class="btn quiet sm" aria-pressed="false" hidden title="Show who last changed each line; click an entry to see its commit">Blame</button>
+          <button id="save" class="btn primary" hidden disabled>Save <kbd>⌘S</kbd></button>
+          <button id="file-more" class="btn quiet icon" aria-haspopup="menu" aria-expanded="false" aria-label="File actions" title="Note, open in…, history, blame" hidden><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
         </div>
-        <span id="stage-count" class="summary"></span>
-        <button id="eol" class="btn quiet sm" hidden title="Line endings. Click to convert the file.">LF</button>
-        <button id="json-format" class="btn quiet sm" hidden title="Pretty-print this JSON (Shift-click to minify)">Format JSON</button>
-        <button id="note-add" class="btn quiet sm" hidden title="Add a note for the agent on the selected lines (⌘⌥M)">Note</button>
-        <button id="open-ext" class="btn quiet sm" hidden title="Open this file in another app">Open in…</button>
-        <button id="file-history" class="btn quiet sm" hidden title="Commits that changed this file, across renames">History</button>
-        <button id="blame-toggle" class="btn quiet sm" aria-pressed="false" hidden title="Show who last changed each line; click an entry to see its commit">Blame</button>
-        <button id="file-more" class="btn quiet icon" aria-haspopup="menu" aria-expanded="false" aria-label="File actions" title="Line endings, note, open in…, history, blame" hidden><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
-        <button id="save" class="btn primary" hidden disabled>Save <kbd>⌘S</kbd></button>
       </div>
     </div>
     <div id="trace" class="cmap" role="listbox" aria-orientation="horizontal" aria-label="Change map: every changed file, one tick for each hunk" hidden></div>
@@ -482,7 +479,7 @@
         <div class="set-row"><span class="set-text"><b>Change bars compare against</b><small>HEAD draws staged lines hollow; the index shows only unstaged changes.</small></span>
           <select id="gutter-base" class="field" aria-label="Change bars compare against"><option value="head">HEAD</option><option value="index">Index</option></select></div>
         <div class="set-row"><span class="set-text"><b>Font size</b><small>The editor's text size. Line height stays fixed.</small></span>
-          <select class="field" aria-label="Font size" data-cfg="fontSize" data-type="int"><option>11</option><option>12</option><option>13</option><option>14</option><option>15</option><option>16</option></select></div>
+          <select class="field" aria-label="Font size" data-cfg="fontSize" data-type="int"><option>13</option><option>14</option><option>15</option><option>16</option></select></div>
         <div class="set-row"><span class="set-text"><b>Indentation</b><small>Auto follows what the file already uses.</small></span>
           <span class="set-pair"><select class="field" aria-label="Indentation style" data-cfg="indent"><option value="auto">Auto</option><option value="spaces">Spaces</option><option value="tabs">Tabs</option></select><select class="field" aria-label="Tab size" data-cfg="tabSize" data-type="int"><option value="0">Detect</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></span></div>
         <div class="set-row"><span class="set-text"><b>Ruler</b><small>A vertical line at this column.</small></span>

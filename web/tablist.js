@@ -44,7 +44,7 @@ export function initTablists() {
   syncTablists()
   document.addEventListener('keydown', e => {
     const tab = e.target.closest?.('[role="tab"]')
-    if (!tab || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if (!tab || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return // a strip with its own keys (the file tabs) already handled it
     const list = tab.closest('[role="tablist"]')
     if (!list) return
     const tabs = tabsOf(list).filter(usable)

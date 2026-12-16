@@ -6,6 +6,9 @@ import * as E from './editing.js'
 import { replaceRange, applyText } from './edit.js'
 import * as MC from './multicursor.js'
 import * as Vim from './vimui.js'
+import * as EC from './editor-chrome.js'
+import * as O from './overlay.js'
+import { statusbar } from './statusbar.js'
 
 const ed = () => ctx.$('#editor')
 const cfg = () => ctx.state.config
@@ -30,7 +33,7 @@ export function padLeft() {
 
 export function applySettings() {
   const c = cfg(), root = document.documentElement.style
-  root.setProperty('--ed-fs', (c.fontSize || 13) + 'px')
+  root.setProperty('--ed-fs', EC.clampFont(c.fontSize) + 'px') // never under the 13px floor
   const stage = ctx.$('.stage')
   stage.classList.toggle('ws-on', !!c.whitespace)
   stage.classList.toggle('mm-on', !!c.minimap)
@@ -314,16 +317,54 @@ function paintNoteBands() {
 }
 
 export function paintExtras() {
-  paintNoteBands(); paintRuler(); paintGuides(); paintOccurrences(); paintScopes(); paintMinimapView(); MC.paint(); Vim.refreshVim()
+  paintNoteBands(); paintRuler(); paintGuides(); paintOccurrences(); paintScopes(); paintMinimapView(); MC.paint(); Vim.refreshVim(); paintStatus()
+}
+
+// ---------- status bar items (PLAN D6) ----------
+// Position, indentation, line endings and language for the file on screen, each a button in the status bar.
+const ITEMS = ['ed-pos', 'ed-indent', 'ed-eol', 'ed-lang']
+const shown = new Map()
+function setItem(id, spec) {
+  const key = spec ? spec.text + '|' + spec.title : ''
+  if (shown.get(id) === key) return
+  shown.set(id, key)
+  if (spec) statusbar.set(id, { side: 'right', modes: ['file'], ...spec }); else statusbar.clear(id)
+}
+export function paintStatus() {
+  if (!inEditor()) { for (const id of ITEMS) setItem(id, null); return }
+  const t = tab(), e = ed()
+  const unit = unitFor(t), size = unit === '\t' ? (cfg().tabSize || t.detected?.size || 4) : unit.length
+  setItem('ed-pos', { text: EC.posText(EC.cursorInfo(e.value, e.selectionStart, e.selectionEnd)), title: 'Go to line', onClick: goToLine, order: 20, priority: 1 })
+  setItem('ed-indent', { text: EC.indentText(unit, size), title: 'Indentation', onClick: indentMenu, order: 21 })
+  setItem('ed-eol', { text: t.eol === '\r\n' ? 'CRLF' : 'LF', title: 'Line endings. Click to convert the file.', onClick: convertEol, order: 22 })
+  const name = EC.langName(t.path), st = ctx.langState?.(t) || ''
+  setItem('ed-lang', { text: EC.langText(name, st), title: st ? `${name} language support: ${st}. Click for language setup.` : `${name}. Click for language setup.`, onClick: ctx.openLangSetup, order: 23 })
+}
+
+async function goToLine() {
+  const t = tab(), n = ctx.lineCount(t)
+  const v = await ctx.ask({ title: 'Go to line', ok: 'Go', input: { label: `Line number (1–${n})`, value: '', placeholder: String(n), validate: x => (/^\d+$/.test(x.trim()) && +x >= 1 && +x <= n ? '' : `Enter a line from 1 to ${n}`) } })
+  if (v != null && String(v).trim()) ctx.placeCaret(Math.min(n, Math.max(1, +v)))
+}
+
+function indentMenu() {
+  const c = cfg(), pick = patch => async () => {
+    try { await ctx.post('/api/config', patch); Object.assign(c, patch); applySettings(); paintStatus() } catch (err) { ctx.setStatus(err.message, 'err') }
+  }
+  const style = c.indent || 'auto', size = c.tabSize || 0
+  O.openMenu(document.querySelector('[data-sb="ed-indent"]'), [
+    { heading: 'Indent using' },
+    ...[['auto', 'Detect from file'], ['spaces', 'Spaces'], ['tabs', 'Tabs']].map(([v, label]) => ({ label, checked: style === v, radioGroup: 'style', run: pick({ indent: v }) })),
+    { sep: true },
+    { heading: 'Size' },
+    ...[[0, 'Detect'], [2, '2'], [4, '4'], [8, '8']].map(([v, label]) => ({ label, checked: size === v, radioGroup: 'size', run: pick({ tabSize: v }) })),
+  ], { align: 'end', label: 'Indentation' })
 }
 
 export function onRender() {
   const t = tab(), editing = inEditor()
-  const eol = ctx.$('#eol')
-  if (eol) { eol.hidden = !editing; if (editing) eol.textContent = t.eol === '\r\n' ? 'CRLF' : 'LF' }
-  const fmt = ctx.$('#json-format')
-  if (fmt) fmt.hidden = !(editing && /\.(json|webmanifest)$/i.test(t.path))
   paintTab()
+  paintStatus()
   clearTimeout(mmTimer)
   mmTimer = setTimeout(drawMinimap, 60)
 }
@@ -356,6 +397,7 @@ export function decorateRow(html) {
 export function initEditor() {
   const e = ed()
   Vim.initVim()
+  ctx.paintStatus = paintStatus
   MC.initMulti()
   ctx.indentUnit = () => unitFor(tab())
   e.addEventListener('keydown', onKeyDown)
@@ -372,8 +414,6 @@ export function initEditor() {
   for (const ev of ['keyup', 'mouseup', 'focus', 'select']) e.addEventListener(ev, queueExtras)
   document.addEventListener('selectionchange', () => { if (document.activeElement === e) queueExtras() })
   e.addEventListener('scroll', queueExtras)
-  ctx.$('#eol')?.addEventListener('click', convertEol)
-  ctx.$('#json-format')?.addEventListener('click', ev => formatJSON(ev.shiftKey))
   const jump = ev => {
     const row = ev.target.closest('[data-line]')
     if (!row) return

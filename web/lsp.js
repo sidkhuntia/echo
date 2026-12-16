@@ -162,6 +162,19 @@ let timer, abort
 const unsupported = new Set()
 const extOf = path => path.slice(path.lastIndexOf('.')).toLowerCase()
 
+// What the language server for each file extension last answered, for the status bar item:
+// 'ok' (ready), 'starting', 'missing' (not installed); absent when the language has no server.
+const answered = new Map()
+export function langState(tab) {
+  return tab ? { ok: 'ready', starting: 'starting…', missing: 'not installed' }[answered.get(extOf(tab.path))] || '' : ''
+}
+function note(tab, status) {
+  const ext = extOf(tab.path)
+  if (answered.get(ext) === status) return
+  if (status) answered.set(ext, status); else answered.delete(ext)
+  ctx.paintStatus?.()
+}
+
 // refresh asks for the active tab's tokens soon, unless they are already for this text.
 export function refresh(delay = 150) {
   clearTimeout(timer)
@@ -182,11 +195,12 @@ async function request(tab, attempt) {
     return retry(tab, attempt)
   }
   // A missing server is not remembered: installing it should not need a page reload.
-  if (res.status === 'missing') return
-  if (res.status === 'none' || res.status === 'unsupported') return void unsupported.add(extOf(tab.path))
-  if (res.status !== 'ok') return retry(tab, attempt)
+  if (res.status === 'missing') return note(tab, 'missing')
+  if (res.status === 'none' || res.status === 'unsupported') { note(tab, ''); return void unsupported.add(extOf(tab.path)) }
+  if (res.status !== 'ok') { note(tab, 'starting'); return retry(tab, attempt) }
   // A server that is still indexing can answer with nothing; try again shortly.
-  if (!res.tokens?.length && attempt < 3) return retry(tab, attempt)
+  if (!res.tokens?.length && attempt < 3) { note(tab, 'starting'); return retry(tab, attempt) }
+  note(tab, 'ok')
   tab.sem = { text, byLine: groupTokens(res.tokens || [], res.legend || [], res.modifiers || []) }
   if (tab === ctx.activeTab()) ctx.paintAll?.()
 }
@@ -212,8 +226,9 @@ export function initLsp() {
   window.addEventListener('keydown', held)
   window.addEventListener('keyup', held)
   window.addEventListener('blur', () => e.classList.remove('cmd-held'))
-  // A status-line message that says "click for setup steps" is a link to Settings → Languages.
-  ctx.$('#status')?.addEventListener('click', ev => { if (ev.currentTarget.classList.contains('lsp-link')) openSetup() })
+  // The status bar's language item opens Settings → Languages.
+  ctx.langState = langState
+  ctx.openLangSetup = openSetup
 }
 
 // ---------- guided setup ----------
