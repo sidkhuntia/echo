@@ -39,7 +39,6 @@
     <button data-mode="log" role="tab" title="Commit graph of every branch">Log</button>
   </div>
   <div class="tb-end">
-    <div id="trace" class="trace" aria-label="Change trace: every changed file and its hunks"></div>
     <div class="tb-right">
       <button id="search-open" class="btn quiet sm search" title="Go to file (⌘K)"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><kbd>⌘K</kbd></button>
       <span class="tb-group"><button id="tree-toggle" class="btn quiet icon" title="Toggle sidebar (⌘B)"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
@@ -169,27 +168,31 @@
         </span>
         <input id="diff-commit" class="field ref" placeholder="commit" autocomplete="off" spellcheck="false" hidden>
         <span id="diff-summary" class="summary"></span>
-        <div class="diff-tools">
-          <input id="diff-filter" class="field diff-filter" placeholder="Filter files or text" autocomplete="off" spellcheck="false" aria-label="Filter the review">
-          <button id="diff-reset" class="btn quiet sm" aria-label="Clear review filters" hidden>Clear</button>
-          <select id="diff-status" class="field" title="Show only…" aria-label="Show only" hidden>
-            <option value="all">All files</option><option value="new">New</option><option value="modified">Modified</option><option value="deleted">Deleted</option><option value="renamed">Renamed</option>
-            <option value="noted">With open notes</option>
-          </select>
-          <button id="diff-collapse" class="btn quiet sm" title="Collapse or expand every file" hidden>Collapse all</button>
-          <div id="file-nav" class="seg" hidden><button id="file-prev" title="Previous file (p)" aria-label="Previous file"><svg class="i" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button id="file-next" title="Next file (n)" aria-label="Next file"><svg class="i" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>
-          <div id="view-seg" class="seg" role="tablist" title="Review by hunk, or one whole file at a time">
+        <div class="rv-tools">
+          <button id="diff-filter-toggle" class="btn quiet icon diff-filter-toggle" title="Filter files or text" aria-label="Filter files or text" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
+          <span class="rv-filter">
+            <input id="diff-filter" class="field diff-filter" placeholder="Filter files or text" autocomplete="off" spellcheck="false" aria-label="Filter the review">
+            <button id="diff-reset" class="btn quiet sm" aria-label="Clear review filters" hidden>Clear</button>
+            <select id="diff-status" class="field" title="Show only…" aria-label="Show only" hidden>
+              <option value="all">All files</option><option value="new">New</option><option value="modified">Modified</option><option value="deleted">Deleted</option><option value="renamed">Renamed</option>
+              <option value="noted">With open notes</option>
+            </select>
+          </span>
+          <span class="rv-sep rv-wide" aria-hidden="true"></span>
+          <div id="view-seg" class="seg rv-wide" role="tablist" aria-label="Review by" title="Review by hunk, or one whole file at a time">
             <button data-view="hunks" class="on" role="tab" aria-selected="true" title="Every changed file as hunks, with hunk actions">Hunks</button>
             <button data-view="file" role="tab" aria-selected="false" title="One changed file at a time, whole file, no hunks">Files</button>
           </div>
-          <div class="seg layout-switch" role="tablist" title="Diff layout">
+          <div class="seg layout-switch rv-wide" role="tablist" aria-label="Diff layout" title="Diff layout">
             <button data-layout="unified" class="on" role="tab" title="Stacked: old and new lines in one column" aria-label="Stacked layout"><svg class="i" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></svg></button>
             <button data-layout="split" role="tab" title="Split: old version left, new version right" aria-label="Split layout"><svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/></svg></button>
           </div>
+          <span class="rv-sep rv-wide" aria-hidden="true"></span>
+          <div id="file-nav" class="seg rv-wide"><button id="file-prev" title="Previous file (p)" aria-label="Previous file"><svg class="i" viewBox="0 0 16 16"><path d="M3.5 10 8 5.5l4.5 4.5"/></svg></button><button id="file-next" title="Next file (n)" aria-label="Next file"><svg class="i" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button></div>
+          <button id="diff-collapse" class="btn quiet icon rv-wide" aria-label="Collapse all files" title="Collapse all files"><svg class="i c-fold" viewBox="0 0 16 16"><path d="M4 6 8 2.5 12 6M4 10 8 13.5 12 10"/></svg><svg class="i c-unfold" viewBox="0 0 16 16"><path d="M4 2.5 8 6l4-3.5M4 13.5 8 10l4 3.5"/></svg></button>
           <label class="toggle" hidden><input id="ignore-ws" type="checkbox"><span class="sw"></span>Hide whitespace</label>
+          <button id="view-open" class="btn quiet icon" title="View options" aria-haspopup="menu" aria-expanded="false" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><path d="M2.5 4.5h6.5M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="10.75" cy="4.5" r="1.75"/><circle cx="5" cy="11.5" r="1.75"/></svg></button>
         </div>
-        <button id="diff-filter-toggle" class="btn quiet icon diff-filter-toggle" title="Filter files or text" aria-label="Filter files or text" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
-        <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-expanded="false" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
       </div>
       <div id="log-bar" class="bar-group" hidden>
         <input id="log-q" class="field log-q" placeholder="Search messages or paste a hash" autocomplete="off" spellcheck="false">
@@ -216,6 +219,8 @@
         <button id="save" class="btn primary" hidden disabled>Save <kbd>⌘S</kbd></button>
       </div>
     </div>
+    <div id="trace" class="cmap" role="listbox" aria-orientation="horizontal" aria-label="Change map: every changed file, one tick for each hunk" hidden></div>
+    <div id="review-live" class="sr-live" role="status" aria-live="polite"></div>
     <div id="banners" class="fb-banners" hidden></div>
     <div id="log-extra" class="filterbar" hidden>
       <label class="faint">Since <input id="log-since" class="field" type="date" aria-label="Since"></label>

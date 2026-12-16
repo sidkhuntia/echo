@@ -6,6 +6,8 @@ import { newId, noteRef, notesText, reviewPrompt, quoteFor } from './notes.js'
 import { hunkPatch } from './patch.js'
 import { openModal } from './ui.js'
 import { esc } from './base.js'
+import { parseDiff } from './diffparse.js'
+import * as RD from './review-diff.js'
 
 export const review = { notes: [], kept: [], sel: null, editing: null, loaded: false, failed: false, focusKey: '' }
 
@@ -62,43 +64,146 @@ const notesAt = (path, l) => review.notes.filter(n => n.path === path && n.line 
 const fileNotesOf = path => review.notes.filter(n => n.path === path && !n.line)
 
 // ---------- what a hunk can do ----------
-// The diff of "all changes" mixes the index and the working tree, so a hunk can only be staged or
-// unstaged when its file has changes on one side only. The Unstaged and Staged views are always one side.
-function sideOf(f) {
-  const c = ctx.state.changes.get(f.path), sc = ctx.scope()
-  if (sc === 'worktree') return 'work'
-  if (sc === 'staged') return 'index'
-  if (sc !== 'head' || !c || c.conflict) return ''
-  if (c.work && !c.index) return 'work'
-  if (c.index && !c.work) return 'index'
-  return c.work && c.index ? 'both' : ''
-}
+// Which side a hunk is on decides what it can do: 'work' stages and discards, 'index' unstages. In All changes a
+// partly staged file is drawn from its two diffs (see mergeSides), so each of its hunks knows its own side.
+const sideOf = (f, h) => RD.hunkSide(f, h, ctx.scope(), ctx.state.changes.get(f.path))
+const isStaged = (f, h) => RD.isStagedHunk(f, h, ctx.scope(), ctx.state.changes.get(f.path))
+// A staged hunk of a partly staged file is numbered against the index, not the file on disk, so a note on it
+// would point at the wrong line.
+export const canPick = (f, h) => !!sideOf(f, h)
+const canNote = (f, h) => notable() && !(f.sides && h.side === 'index')
+const pickedOf = (f, hi) => (review.sel && review.sel.path === f.path && review.sel.hi === hi ? review.sel.lines : null)
 
 const BTN = (act, label, title, cls = '', aria = '') => `<button class="hbtn ${cls}" data-hact="${act}" title="${esc(title)}"${aria ? ` aria-label="${esc(aria)}"` : ''}>${label}</button>`
+const KEY = k => `<kbd>${k}</kbd>`
 const ICO = {
   note: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10v7H8.5L5.5 13v-2.5H3z"/></svg>',
   undo: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 3 6l2.5 2.5"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg>',
+  check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>',
+  expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.5 8 2.5l4 4M4 9.5l4 4 4-4"/></svg>',
 }
 
-// Quiet icons first, the one action that moves the hunk last, so it sits where Stage sits in the file header.
+// Always on screen (a little dim away from the current hunk): note, discard, then the action that moves the hunk.
+// With lines picked, one bar says what the pick can do and how to leave it.
 export function hunkActsHTML(f, h, hi) {
-  const side = sideOf(f)
-  const picked = review.sel && review.sel.path === f.path && review.sel.hi === hi ? review.sel.lines.size : 0
+  const side = sideOf(f, h)
+  const picked = pickedOf(f, hi)?.size || 0
   const lines = n => `${n} line${n === 1 ? '' : 's'}`
-  let quiet = '', main = ''
-  if (notable()) {
-    const n = review.notes.filter(x => x.path === f.path && x.line > 0 && h.lines.some(l => l.i !== undefined && x.side === lineSide(l) && lastLine(x) === lineNo(l))).length
-    quiet += BTN('note', ICO.note + (n ? `<span class="n">${n}</span>` : ''), picked ? `Add a note on the ${lines(picked)} selected (c)` : n ? `${n} note${n === 1 ? '' : 's'} on this hunk. Click to add another (c)` : 'Add a note to this hunk (c)', n ? 'has' : 'icon', n ? `${n} note${n === 1 ? '' : 's'} on this hunk` : '')
+  const n = canNote(f, h) ? review.notes.filter(x => x.path === f.path && x.line > 0 && h.lines.some(l => l.i !== undefined && x.side === lineSide(l) && lastLine(x) === lineNo(l))).length : 0
+  const note = !canNote(f, h) ? '' : BTN('note', ICO.note + (n ? `<span class="n">${n}</span>` : '') + KEY('c'), picked ? `Add a note on the ${lines(picked)} selected (c)` : n ? `${n} note${n === 1 ? '' : 's'} on this hunk. Click to add another (c)` : 'Add a note to this hunk (c)', n ? 'quiet has' : 'quiet', n ? `${n} note${n === 1 ? '' : 's'} on this hunk. Add a note` : 'Add a note to this hunk')
+  if (picked) {
+    const move = side === 'work' ? BTN('stage', 'Stage', 'Stage only the selected lines (s)', 'main') + BTN('discard', 'Discard', 'Throw away only the selected lines (d)', 'quiet danger') : side === 'index' ? BTN('unstage', 'Unstage', 'Unstage only the selected lines (u)', 'main') : ''
+    return `<span class="hacts picking" role="group" aria-label="${lines(picked)} selected"><span class="pickn">${lines(picked)}</span>${move}${canNote(f, h) ? BTN('note', ICO.note + ' Note', `Add a note on the ${lines(picked)} selected (c)`, 'quiet') : ''}${BTN('clear', KEY('Esc'), 'Clear the selection (Esc)', 'quiet', 'Clear the selection')}</span>`
   }
+  let quiet = note, main = ''
   if (side === 'work') {
-    quiet += picked ? BTN('discard', `Discard ${picked}`, 'Throw away only the selected lines', 'danger') : BTN('discard', ICO.undo, 'Discard this hunk', 'danger icon')
-    main = BTN('stage', picked ? `Stage ${lines(picked)}` : 'Stage hunk', picked ? 'Stage only the selected lines' : 'Stage this hunk', 'main')
+    quiet += BTN('discard', ICO.undo + KEY('d'), 'Discard this hunk (d)', 'quiet danger', 'Discard this hunk')
+    main = BTN('stage', 'Stage' + KEY('s'), 'Stage this hunk and go to the next (s)', 'main', 'Stage this hunk')
   } else if (side === 'index') {
-    main = BTN('unstage', picked ? `Unstage ${lines(picked)}` : 'Unstage hunk', picked ? 'Unstage only the selected lines' : 'Unstage this hunk', 'main')
-  } else if (side === 'both') {
-    main = `<span class="hint-s" title="This file has staged and unstaged changes. Use the Unstaged or Staged view to stage single hunks.">partly staged</span>`
+    main = BTN('unstage', 'Unstage' + KEY('u'), 'Unstage this hunk and go to the next (u)', 'main', 'Unstage this hunk')
   }
   return `<span class="hacts">${quiet}${main}</span>`
+}
+
+// "2/3 · lines 30–45 · applyDiscount()", the Staged chip, then the actions.
+export function hunkHeadHTML(f, h, hi, total, where, label) {
+  const staged = f && isStaged(f, h)
+  return `<div class="hunk-head" title="${esc(`${h.range} ${h.context}`.trim())}"><span class="hpill"><span class="hn">${hi + 1}/${total}</span><span class="hsep" aria-hidden="true">·</span><span class="hrange">${esc(where)}</span>${label ? `<span class="hsep" aria-hidden="true">·</span><span class="hctx">${esc(label)}</span>` : ''}</span>${staged ? `<span class="chip add hstaged">${ICO.check}Staged</span>` : ''}${f ? hunkActsHTML(f, h, hi) : ''}</div>`
+}
+export const hunkClass = (f, h) => (f && isStaged(f, h) ? ' is-staged' : '')
+
+// A partly staged file is drawn from two diffs, the staged one and the unstaged one, so each hunk knows its side.
+// A failure leaves the All changes diff as it was: its hunks just cannot be staged one by one.
+export async function splitSides(files, params, signal) {
+  const partly = files.filter(f => { const c = ctx.state.changes.get(f.path); return c && c.work && c.index && !c.conflict && f.hunks.length })
+  if (!partly.length) return
+  const read = async scope => { const p = new URLSearchParams(params); p.set('scope', scope); return parseDiff((await ctx.api('/api/diff?' + p, { signal })).text) }
+  try {
+    const [staged, work] = await Promise.all([read('staged'), read('worktree')])
+    for (const f of partly) RD.mergeSides(f, staged.find(x => x.path === f.path), work.find(x => x.path === f.path))
+  } catch (e) { if (signal?.aborted) throw e }
+}
+
+// ---------- unchanged lines between hunks ----------
+const GAP_LABEL = n => (n == null ? 'More lines below' : `${n} unchanged line${n === 1 ? '' : 's'}`)
+function gapHTML(g) {
+  const small = g.count != null && g.count <= RD.CHUNK
+  const up = g.grows.up && !small, down = g.grows.down && !small
+  const btn = (dir, text, aria) => `<button class="gbtn" data-gact="${dir}" aria-label="${aria}">${text}</button>`
+  const what = g.count == null ? 'more' : g.count
+  return `<div class="gap" data-g="${g.k}" role="group" aria-label="${GAP_LABEL(g.count)}"><span class="gap-l">${ICO.expand}<span>${GAP_LABEL(g.count)}</span></span><span class="gacts">${up ? btn('up', `Expand ${RD.CHUNK} ↑`, `Show ${RD.CHUNK} lines above the next hunk`) : ''}${down ? btn('down', `Expand ${RD.CHUNK} ↓`, `Show ${RD.CHUNK} lines below the previous hunk`) : ''}${btn('all', small ? `Show ${what}` : 'Show all', small ? `Show the ${what} hidden lines` : 'Show every hidden line here')}</span></div>`
+}
+const sectionHTML = (f, side) => {
+  const n = f.hunks.filter(h => h.side === side).length
+  return `<div class="hsec ${side}">${side === 'index' ? 'Staged' : 'Unstaged'} · ${n} hunk${n === 1 ? '' : 's'}</div>`
+}
+
+// The body of a file: its hunks, with a row for the lines hidden between them (and above and below), and for
+// a partly staged file a label where its staged hunks end and its unstaged ones begin.
+export function bodyHTML(f, hunkHTML) {
+  const gs = new Map(RD.gaps(f).map(g => [g.k, g]))
+  let out = '', side = ''
+  f.hunks.forEach((h, hi) => {
+    if (f.sides && h.side !== side) { side = h.side; out += sectionHTML(f, side) }
+    if (gs.has(hi)) out += gapHTML(gs.get(hi))
+    out += hunkHTML(h, hi)
+  })
+  if (gs.has(f.hunks.length)) out += gapHTML(gs.get(f.hunks.length))
+  return out
+}
+
+// A file read whole, once per source, so a row can pull in the lines it hides.
+const wholeFiles = new WeakMap()
+async function wholeOf(f, h) {
+  const src = RD.sourceOf(f, h)
+  if (!wholeFiles.has(src)) {
+    const p = new URLSearchParams(ctx.state.diffParams)
+    p.set('path', f.path); p.set('context', '100000')
+    if (src.scope) p.set('scope', src.scope)
+    const old = src.renamedFrom || f.renamedFrom
+    if (old) p.set('oldPath', old)
+    wholeFiles.set(src, ctx.api('/api/diff?' + p).then(d => RD.fullOf(parseDiff(d.text)[0])))
+  }
+  try { return await wholeFiles.get(src) } catch (e) { wholeFiles.delete(src); throw e }
+}
+
+// ops: [{ k, dir: 'up'|'down'|'all' }]. One redraw for all of them; the row that was clicked stays where it is.
+export async function expand(f, ops) {
+  const i = ctx.state.diffFiles.indexOf(f)
+  if (i < 0 || !ops.length) return
+  const view = ctx.$('#diff')
+  const rowTop = k => ctx.$(`#diff .dfile[data-i="${i}"] .gap[data-g="${k}"]`)?.getBoundingClientRect().top
+  const anchor = ops[0], before = rowTop(anchor.k)
+  let added = 0
+  try {
+    for (const op of ops) {
+      const g = RD.gaps(f).find(x => x.k === op.k)
+      if (!g) continue
+      const full = await wholeOf(f, f.hunks[op.k] || f.hunks[op.k - 1])
+      // "Show all" in the middle of a file pulls the lines into the hunk below, so the one above is left as it was.
+      const dir = op.dir === 'all' ? (f.hunks[op.k] ? 'up' : 'down') : op.dir
+      added += RD.expandGap(f, op.k, dir, op.dir === 'all' ? Infinity : RD.CHUNK, full)
+    }
+  } catch (e) { return ctx.notify({ kind: 'error', title: 'Could not read more of ' + f.path, detail: e.message }) }
+  if (!added) { ctx.setStatus('No more unchanged lines there'); }
+  if (review.sel?.path === f.path) review.sel = null
+  ctx.rerenderFile(i)
+  const after = rowTop(anchor.k)
+  if (before != null && after != null) view.scrollTop += after - before
+  const sec = ctx.$(`#diff .dfile[data-i="${i}"]`)
+  ;(sec?.querySelector(`.gap[data-g="${anchor.k}"] [data-gact="${anchor.dir}"]`) || sec?.querySelector(`.gap[data-g="${anchor.k}"] [data-gact]`) || sec?.querySelector(`.hunk[data-h="${Math.min(anchor.k, f.hunks.length - 1)}"]`))?.focus({ preventScroll: true })
+}
+
+export const canExpand = f => RD.gaps(f).length > 0
+
+// All the hidden lines in a file: the file's "Expand all context".
+export const expandAll = f => expand(f, RD.gaps(f).map(g => ({ k: g.k, dir: 'all' })))
+
+// "e": a little more around the current hunk, above and below.
+function expandAround(f, hi) {
+  const ops = RD.gaps(f).filter(g => g.k === hi || g.k === hi + 1).map(g => ({ k: g.k, dir: g.k === hi ? 'up' : 'down' }))
+  if (!ops.length) return ctx.setStatus('Nothing hidden around this hunk')
+  return expand(f, ops)
 }
 
 export const lineAttr = l => (l.t === 'meta' ? '' : ` data-l="${l.i}"`)
@@ -175,6 +280,8 @@ export function handleDiffClick(e) {
   const i = +sec.dataset.i, f = ctx.state.diffFiles[i]
   const nact = e.target.closest('[data-nact]')
   if (nact) { noteAction(nact, f); return true }
+  const gb = e.target.closest('[data-gact]')
+  if (gb && f) { expand(f, [{ k: +gb.closest('.gap').dataset.g, dir: gb.dataset.gact }]); return true }
   const hb = e.target.closest('[data-hact]')
   const hunkEl = e.target.closest('.hunk')
   const hi = hunkEl ? +hunkEl.dataset.h : -1
@@ -183,17 +290,17 @@ export function handleDiffClick(e) {
   if (no && hunkEl && f) {
     const l = f.hunks[hi].lines[+no.dataset.l]
     if (!l) return false
-    // The speech bubble in the number cell adds a note; the number itself still selects the line.
-    if (e.target.closest('.cm')) { openEditor(f.path, hi, l); return true }
-    // The sign column adds a note; the line-number column selects the line for staging and for a note.
-    if (no.classList.contains('sg')) { openEditor(f.path, hi, l); return true }
-    if (no.classList.contains('no') && (l.t === 'add' || l.t === 'del')) { toggleLine(f, hi, l, e.shiftKey); return true }
+    // The speech bubble in the number cell adds a note; the number and the checkbox beside it pick the line.
+    if (e.target.closest('.cm')) { if (canNote(f, f.hunks[hi])) openEditor(f.path, hi, l); return true }
+    if ((no.classList.contains('no') || no.classList.contains('sg')) && (l.t === 'add' || l.t === 'del')) { toggleLine(f, hi, l, e.shiftKey); return true }
   }
   return false
 }
 
 function toggleLine(f, hi, l, range) {
   const h = f.hunks[hi]
+  // Lines can only be picked where there is something to do with them.
+  if (!sideOf(f, h)) return
   const prev = review.sel
   if (!prev || prev.path !== f.path || prev.hi !== hi) review.sel = { path: f.path, hi, key: ctx.state.renderedKey, source: h, lines: new Set(), anchor: null }
   // The hunk the selection leaves is drawn without it.
@@ -218,44 +325,74 @@ function paintSelection(f, hi) {
   if (head) head.outerHTML = hunkActsHTML(f, f.hunks[hi], hi)
 }
 
+const focusHunk = (path, hi) => {
+  const i = ctx.state.diffFiles.findIndex(f => f.path === path)
+  ctx.$(`#diff .dfile[data-i="${i}"] .hunk[data-h="${hi}"]`)?.focus({ preventScroll: true })
+}
+
+// What a discard dialog says about the hunk: where, how big, and the first lines that go.
+function discardPreview(f, h, picked) {
+  const nums = h.lines.filter(l => l.n != null)
+  const where = nums.length ? (nums[0].n === nums.at(-1).n ? `line ${nums[0].n}` : `lines ${nums[0].n}–${nums.at(-1).n}`) : h.range
+  const shown = h.lines.filter(l => (l.t === 'add' || l.t === 'del') && (!picked || picked.has(l.i))).slice(0, 3)
+  const add = picked ? h.lines.filter(l => l.t === 'add' && picked.has(l.i)).length : h.add, del = picked ? h.lines.filter(l => l.t === 'del' && picked.has(l.i)).length : h.del
+  return `<p class="say">${esc(f.path)} · ${where} · +${add} −${del}</p><pre class="note-quote">${shown.map(l => esc((l.t === 'add' ? '+ ' : '− ') + quoteFor(l.text, 90))).join('\n')}</pre><p class="note">A snapshot is kept, so ⌘⇧P → Restore the last discard brings it back.</p>`
+}
+
 async function hunkAction(act, f, hi) {
   const h = f.hunks[hi]
-  const picked = review.sel && review.sel.path === f.path && review.sel.hi === hi ? review.sel.lines : null
+  const picked = pickedOf(f, hi)
   if (act === 'note') {
+    if (!canNote(f, h)) return
     const l = (picked && h.lines.find(x => picked.has(x.i))) || h.lines.find(x => x.t === 'add' || x.t === 'del') || h.lines[0]
     return l && openEditor(f.path, hi, l, picked)
   }
+  if (act === 'clear') { review.sel = null; paintSelection(f, hi); return focusHunk(f.path, hi) }
+  const side = sideOf(f, h)
+  if (!side || (act === 'unstage') !== (side === 'index') || (act === 'discard' && side !== 'work')) return
   const reverse = act !== 'stage'
-  const patch = hunkPatch(f, hi, { lines: picked, reverse })
+  // A partly staged file is read from two diffs; a hunk is patched against the one it came from.
+  const src = RD.sourceOf(f, h)
+  const patch = hunkPatch(src, src.hunks.indexOf(h), { lines: picked, reverse })
   if (!patch) return ctx.setStatus('Nothing selected to apply', 'err')
+  const total = f.hunks.length, what = picked ? `${picked.size} selected line${picked.size === 1 ? '' : 's'}` : `hunk ${hi + 1} of ${total}`
   if (act === 'discard') {
-    const what = picked ? `${picked.size} selected line${picked.size === 1 ? '' : 's'}` : 'this hunk'
-    const ok = await ctx.ask({ title: `Discard ${what}`, kicker: 'restorable', tone: 'danger', ok: 'Discard', html: `<p class="say">${esc(f.path)} — ${esc(h.range)}</p><p class="note">A snapshot is kept, so ⌘⇧P → Restore the last discard brings it back.</p>` })
-    if (!ok) return
+    const ok = await ctx.ask({ title: `Discard ${what}`, tone: 'danger', ok: 'Discard', html: discardPreview(f, h, picked) })
+    if (!ok) return focusHunk(f.path, hi)
   }
   review.sel = null
-  // The diff is drawn again after Git answers; app.js focuses the hunk that takes this one's place.
-  ctx.state.focusAfter = { path: f.path, hi, before: f.hunks.length }
-  await ctx.gitAction({ action: 'apply', patch, target: act === 'discard' ? 'worktree' : 'index', reverse })
+  // The diff is drawn again after Git answers; app.js lands on the hunk that takes this one's place.
+  ctx.state.focusAfter = RD.landingFor(ctx.state.diffFiles, f.path, hi, ctx.scope(), ctx.state.changes)
+  const done = await ctx.gitAction({ action: 'apply', patch, target: act === 'discard' ? 'worktree' : 'index', reverse })
+  if (!done) { ctx.state.focusAfter = null; return focusHunk(f.path, hi) }
+  // Staging shows in place; a discard cannot be seen undone, so it says so and offers the way back.
+  if (act === 'discard') ctx.notify({ kind: 'success', title: picked ? 'Discarded lines' : 'Discarded hunk', detail: f.path, action: { label: 'Restore', run: () => ctx.gitAction({ action: 'discard:restore' }) } })
+}
+
+// Drawing a file again drops the focus from the button that was used: it goes to the hunk the note belongs to.
+function repaintKeepingFocus(f, hi) {
+  repaintFileOf(f.path)
+  if (hi != null && hi >= 0) focusHunk(f.path, hi)
 }
 
 function noteAction(btn, f) {
   const act = btn.dataset.nact
   const row = btn.closest('.lnote, .lnote-edit')
-  if (act === 'cancel') { review.editing = null; return repaintFileOf(f.path) }
+  const hi = +btn.closest('.hunk')?.dataset.h
+  if (act === 'cancel') { review.editing = null; return repaintKeepingFocus(f, hi) }
   if (act === 'save') {
     const text = row.querySelector('textarea').value.trim()
-    if (!text) { review.editing = null; return repaintFileOf(f.path) }
+    if (!text) { review.editing = null; return repaintKeepingFocus(f, hi) }
     const e = review.editing
     if (e?.id) { const n = review.notes.find(x => x.id === e.id); if (n) n.text = text }
     else if (e) review.notes.push({ id: newId(), path: e.path, side: e.side, line: e.line, end: e.end, code: e.code, text, ts: Date.now(), done: false })
     review.editing = null
     saveReview()
-    return repaintFileOf(f.path)
+    return repaintKeepingFocus(f, hi)
   }
   const n = review.notes.find(x => x.id === row.dataset.note)
   if (!n) return
-  if (act === 'done') { n.done = !n.done; saveReview(); repaintFileOf(f.path) }
+  if (act === 'done') { n.done = !n.done; saveReview(); repaintKeepingFocus(f, hi) }
   else if (act === 'edit') {
     const prev = review.editing?.path
     review.editing = { id: n.id, path: f.path }
@@ -263,7 +400,7 @@ function noteAction(btn, f) {
     if (prev && prev !== f.path) repaintFileOf(prev)
     ctx.$('#diff .lnote-edit textarea')?.focus()
   }
-  else if (act === 'delete') { review.notes = review.notes.filter(x => x.id !== n.id); saveReview(); repaintFileOf(f.path) }
+  else if (act === 'delete') { review.notes = review.notes.filter(x => x.id !== n.id); saveReview(); repaintKeepingFocus(f, hi) }
 }
 
 // What is typed is kept in the editing state, so drawing the diff again does not lose it.
@@ -287,13 +424,13 @@ document.addEventListener('keydown', e => {
 
 // ---------- notes from the editor, and on whole files ----------
 // A dialog is used wherever a note is not drawn inline: on a file, in the editor, and when editing from the list.
-function noteDialog({ title, kicker, quote = '', text = '', onSave, onDelete }) {
+function noteDialog({ title, quote = '', text = '', onSave, onDelete }) {
   const body = document.createElement('div')
   body.innerHTML = `${quote ? `<pre class="note-quote">${esc(quote)}</pre>` : ''}<textarea class="field note-ta" rows="5" placeholder="Note for the agent. ⌘↵ saves."></textarea>`
   const ta = body.querySelector('textarea')
   ta.value = text
   const m = openModal({
-    title, kicker, body,
+    title, body,
     actions: [{ label: 'Cancel' }, ...(onDelete ? [{ label: 'Delete', danger: true, run: () => { onDelete() } }] : []),
       { label: 'Save note', primary: true, run: () => { const v = ta.value.trim(); if (!v) return false; onSave(v) } }],
   })
@@ -304,7 +441,7 @@ function noteDialog({ title, kicker, quote = '', text = '', onSave, onDelete }) 
 // A note on the whole file: a to-do the agent should know about.
 export function addFileNote(path) {
   if (!path) return ctx.setStatus('Open a file first')
-  noteDialog({ title: `Note on ${path.split('/').pop()}`, kicker: 'whole file', onSave: text => { review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(path) } })
+  noteDialog({ title: `Note on ${path.split('/').pop()}`, onSave: text => { review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(path) } })
 }
 
 // One whole-file note on each of several files (the Changes selection bar).
@@ -321,7 +458,7 @@ export function noteOnLines(path, a, b, text) {
   if (tab && tab.content !== tab.saved) return ctx.setStatus('Save the file (⌘S) before adding a note, so its line numbers match the diff')
   const lines = text.split('\n').slice(a - 1, b)
   noteDialog({
-    title: a === b ? `Note on line ${a}` : `Note on lines ${a}–${b}`, kicker: path.split('/').pop(), quote: quoteLines(lines),
+    title: `Note on ${path.split('/').pop()}, ${a === b ? `line ${a}` : `lines ${a}–${b}`}`, quote: quoteLines(lines),
     onSave: body => { review.notes.push({ id: newId(), path, side: 'new', line: a, end: b > a ? b : undefined, code: quoteLines(lines), text: body, ts: Date.now(), done: false }); saveReview(path) },
   })
 }
@@ -363,20 +500,42 @@ export function openNoteById(id) {
   const n = review.notes.find(x => x.id === id)
   if (!n) return
   noteDialog({
-    title: 'Note', kicker: `${n.path.split('/').pop()}${n.line ? `:${n.line}${n.end && n.end !== n.line ? `–${n.end}` : ''}` : ''}`, quote: n.code || '', text: n.text,
+    title: `Note on ${n.path.split('/').pop()}${n.line ? `, line ${n.line}${n.end && n.end !== n.line ? `–${n.end}` : ''}` : ''}`, quote: n.code || '', text: n.text,
     onSave: text => { n.text = text; saveReview(n.path) },
     onDelete: () => { review.notes = review.notes.filter(x => x.id !== n.id); saveReview(n.path) },
   })
 }
 
 // ---------- keys in the review ----------
+// s, u and d act on the current hunk and move to the next hunk that can still be acted on; c writes a note on it,
+// e shows a little more around it. Returns true when the key was handled here.
 export function handleKey(e) {
-  if (e.key !== 'c' || ctx.state.mode !== 'diff' || !notable()) return false
-  const s = ctx.state, f = s.diffFiles[s.current]
-  if (!f || s.hunk < 0) return false
-  hunkAction('note', f, s.hunk)
+  const s = ctx.state
+  if (s.mode !== 'diff' || !'csude'.includes(e.key)) return false
+  const f = s.diffFiles[s.current], h = f && s.hunk >= 0 ? f.hunks[s.hunk] : null
+  if (!h) return false
+  if (e.key === 'c') { if (!notable()) return false; hunkAction('note', f, s.hunk); return true }
+  if (e.key === 'e') { expandAround(f, s.hunk); return true }
+  const side = sideOf(f, h)
+  if (!side) return false
+  const act = e.key === 's' ? 'stage' : e.key === 'u' ? 'unstage' : 'discard'
+  if ((act === 'unstage') !== (side === 'index') || (act === 'discard' && side !== 'work')) {
+    ctx.setStatus(side === 'index' ? (act === 'stage' ? 'This hunk is already staged. Press u to unstage it' : 'Staged hunks cannot be discarded. Press u to unstage it first') : 'This hunk is not staged')
+    return true
+  }
+  hunkAction(act, f, s.hunk)
   return true
 }
+
+// Esc leaves a line pick. It is handled before the page's own Escape, which would blur or close things instead.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !review.sel || e.target.closest?.('input, textarea, select') || document.querySelector('.modal:not([hidden]), [role="menu"]')) return
+  const { path, hi } = review.sel
+  const f = ctx.state.diffFiles.find(x => x.path === path)
+  e.preventDefault(); e.stopImmediatePropagation()
+  review.sel = null
+  if (f) { paintSelection(f, hi); focusHunk(path, hi) }
+}, true)
 
 // ---------- the Notes rail ----------
 export const hasNotes = f => review.notes.some(n => n.path === f.path && !n.done)
@@ -422,7 +581,7 @@ export function initReview() {
       if (k === 'clear') { review.notes = review.notes.filter(n => !n.done); return saveReview(true) }
       if (k === 'file') return addFileNote(ctx.currentPath?.())
       if (k === 'clear-all') {
-        const ok = await ctx.ask({ title: `Delete ${review.notes.length} note${review.notes.length === 1 ? '' : 's'}`, kicker: 'no undo', tone: 'danger', ok: 'Delete all', html: '<p>Every note for this repository is removed, including the ones not yet addressed.</p>' })
+        const ok = await ctx.ask({ title: `Delete ${review.notes.length} note${review.notes.length === 1 ? '' : 's'}`, tone: 'danger', ok: 'Delete all', html: '<p>Every note for this repository is removed, including the ones not yet addressed.</p>' })
         if (!ok) return
         review.notes = []; review.editing = null; return saveReview(true)
       }

@@ -8,7 +8,7 @@ import { parseDiff } from './diffparse.js'
 import { hunkPatch, filePatch, quotePath } from './patch.js'
 import { wordRanges, pairRuns, injectMarks } from './wordiff.js'
 import { reviewPrompt, noteRef, notesText } from './notes.js'
-import { hunkAfterAction } from './hunkfocus.js'
+import * as RD from './review-diff.js'
 
 const git = (cwd, input, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, input, encoding: 'utf8' })
 
@@ -143,14 +143,91 @@ test('the review prompt carries paths, lines, notes and ground rules', () => {
   assert.match(notesText([notes[0]]), /^1\. src\/b\.go:7\n   > var cache/)
 })
 
-test('after a hunk leaves the list, the next hunk takes its place; otherwise the one after is focused', () => {
-  // Unstaged view: 4 hunks, the 2nd (index 1) is staged, so the old 3rd is now index 1.
-  assert.equal(hunkAfterAction(4, 3, 1), 1)
-  // Last hunk staged: focus moves back to the new last hunk, not past the end.
-  assert.equal(hunkAfterAction(4, 3, 3), 2)
-  // All changes: a staged hunk stays listed, so focus moves on to the next one.
-  assert.equal(hunkAfterAction(4, 4, 1), 2)
-  assert.equal(hunkAfterAction(4, 4, 3), 3)
-  // Nothing left in the file.
-  assert.equal(hunkAfterAction(1, 0, 0), -1)
+const ch = (work, index) => ({ work, index })
+
+test('a partly staged file is drawn from its two diffs, and each hunk is patched against its own', () => {
+  const dir = repo({ 'p.txt': rows(40).join('\n') + '\n' })
+  const next = rows(40); next[2] = 'TOP'; next[35] = 'BOTTOM'
+  writeFileSync(join(dir, 'p.txt'), next.join('\n') + '\n')
+  const [first] = parseDiff(git(dir, '', 'diff', '--no-color'))
+  git(dir, hunkPatch(first, 0), 'apply', '--cached', '--recount', '-')
+  const [head] = parseDiff(git(dir, '', 'diff', 'HEAD', '--no-color'))
+  const [st] = parseDiff(git(dir, '', 'diff', '--cached', '--no-color'))
+  const [wk] = parseDiff(git(dir, '', 'diff', '--no-color'))
+  assert.ok(RD.mergeSides(head, st, wk))
+  assert.deepEqual(head.hunks.map(h => h.side), ['index', 'work'])
+  assert.equal(RD.stagedProgress(head, 'head', ch(true, true)), '1 of 2 hunks staged')
+  const scope = 'head', c = ch(true, true)
+  assert.equal(RD.hunkSide(head, head.hunks[0], scope, c), 'index')
+  assert.equal(RD.hunkSide(head, head.hunks[1], scope, c), 'work')
+  // Unstage the staged one: its source is the staged diff, so the reverse patch applies to the index.
+  const s0 = RD.sourceOf(head, head.hunks[0])
+  git(dir, hunkPatch(s0, RD.sourceIndex(head, head.hunks[0]), { reverse: true }), 'apply', '--cached', '--recount', '-R', '-')
+  assert.equal(git(dir, '', 'diff', '--cached'), '')
+  // Stage the other one from its own diff.
+  const s1 = RD.sourceOf(head, head.hunks[1])
+  git(dir, hunkPatch(s1, RD.sourceIndex(head, head.hunks[1])), 'apply', '--cached', '--recount', '-')
+  assert.match(git(dir, '', 'diff', '--cached'), /\+BOTTOM/)
+  assert.doesNotMatch(git(dir, '', 'diff', '--cached'), /TOP/)
+})
+
+test('a staged file is staged, a work file is not, and only live scopes can stage', () => {
+  const f = { path: 'a', hunks: [{ lines: [] }] }
+  assert.equal(RD.hunkSide(f, f.hunks[0], 'head', ch(false, true)), 'index')
+  assert.equal(RD.hunkSide(f, f.hunks[0], 'head', ch(true, false)), 'work')
+  assert.equal(RD.hunkSide(f, f.hunks[0], 'head', ch(true, true)), '')
+  assert.equal(RD.hunkSide(f, f.hunks[0], 'commit', ch(true, false)), '')
+  assert.equal(RD.isStagedHunk(f, f.hunks[0], 'staged', ch(false, true)), false)
+  assert.equal(RD.stagedProgress(f, 'head', ch(false, true)), 'Staged')
+})
+
+test('rows for the lines between hunks count them, and expanding grows the neighbours', () => {
+  const dir = repo({ 'g.txt': rows(60).join('\n') + '\n' })
+  const next = rows(60); next[4] = 'A'; next[50] = 'B'
+  writeFileSync(join(dir, 'g.txt'), next.join('\n') + '\n')
+  const [f] = parseDiff(git(dir, '', 'diff', '--no-color'))
+  assert.equal(f.hunks.length, 2)
+  let g = RD.gaps(f)
+  // 1 line above A's context (lines 1), 39 hidden between, and the rest below (unknown until read).
+  assert.deepEqual(g.map(x => [x.k, x.count]), [[0, 1], [1, 39], [2, null]])
+  const [whole] = parseDiff(git(dir, '', 'diff', '--no-color', '-U100000'))
+  const full = RD.fullOf(whole)
+  assert.equal(RD.expandGap(f, 1, 'down', RD.CHUNK, full), 20)
+  assert.equal(RD.gaps(f).find(x => x.k === 1).count, 19)
+  // The patch of the grown hunk still applies.
+  git(dir, hunkPatch(f, 0), 'apply', '--cached', '--recount', '-')
+  assert.match(git(dir, '', 'diff', '--cached'), /\+A/)
+  assert.equal(RD.expandGap(f, 1, 'up', Infinity, full), 19)
+  assert.ok(!RD.gaps(f).some(x => x.k === 1))
+  // Reading the file tells where it ends: nothing is hidden below once the last hunk reaches it.
+  assert.equal(RD.expandGap(f, 2, 'down', Infinity, full), 6)
+  assert.ok(!RD.gaps(f).some(x => x.k === 2))
+})
+
+test('after an action the review lands on the next hunk of the same kind', () => {
+  const mk = (path, sides) => ({ path, hunks: sides.map(side => ({ side, lines: [] })) })
+  const files = [mk('a', ['work', 'work', 'work']), mk('b', ['work'])]
+  const changes = new Map([['a', ch(true, true)], ['b', ch(true, false)]])
+  const fa = RD.landingFor(files, 'a', 1, 'head', changes)
+  assert.deepEqual(fa, { path: 'a', kind: 'work', before: 1, hi: 1, file: 0 })
+  // Staged hunk 1: the file is now index, work, work; the next unstaged one is the second of that kind.
+  const after = [mk('a', ['index', 'work', 'work']), files[1]]
+  assert.deepEqual(RD.landing(after, fa, 'head', changes), { file: 0, hunk: 2 })
+  // Nothing left in the file: the first one of that kind in a later file.
+  const done = [mk('a', ['index']), files[1]]
+  assert.deepEqual(RD.landing(done, { ...fa, before: 1 }, 'head', changes), { file: 1, hunk: 0 })
+  // Nothing anywhere: the file's own last hunk, and a vanished file lands nowhere.
+  assert.deepEqual(RD.landing([mk('a', ['index'])], fa, 'head', changes), { file: 0, hunk: 0 })
+  assert.equal(RD.landing([], fa, 'head', changes), null)
+  // The file vanished: the one that took its place.
+  assert.deepEqual(RD.landing([files[1]], fa, 'head', changes), { file: 0, hunk: 0 })
+})
+
+test('the change map walks every hunk, and the position counts them all', () => {
+  const files = [{ path: 'a', hunks: [{ add: 1, del: 0 }, { add: 0, del: 2 }] }, { path: 'b', hunks: [] }, { path: 'c', hunks: [{ add: 3, del: 3 }] }]
+  assert.deepEqual(RD.mapTicks(files).map(t => [t.file, t.hunk]), [[0, 0], [0, 1], [1, -1], [2, 0]])
+  assert.deepEqual(RD.overallHunk(files, 2, 0), { at: 3, total: 3 })
+  assert.equal(RD.tickLabel(files[0], 1, 2, files[0].hunks[1]), 'a, hunk 2 of 2, 0 added, 2 removed')
+  assert.equal(RD.formatBytes(600), '600 B')
+  assert.equal(RD.formatBytes(2048), '2.0 KB')
 })

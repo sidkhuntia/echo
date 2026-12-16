@@ -11,7 +11,7 @@ import { findConflicts, findIncomplete, conflictLines } from './conflicts.js'
 import * as G from './gitui.js'
 import { popMenu } from './ui.js'
 import * as O from './overlay.js'
-import { hunkAfterAction } from './hunkfocus.js'
+import * as RD from './review-diff.js'
 import { rebaseUI, rebaseBlockText } from './rebase.js'
 import { compareUI } from './compare.js'
 import * as T from './tools.js'
@@ -783,6 +783,9 @@ async function fetchDiff(signal) {
     const anchor = key === state.renderedKey && state.mode === 'diff' && !state.fileView ? diffPos() : null
     state.renderedKey = key
     state.diffAll = parseDiff(data.text)
+    // A partly staged file is drawn from its staged and its unstaged diffs, so each hunk can be staged or unstaged.
+    if (sc === 'head') await R.splitSides(state.diffAll, params, signal)
+    if (seq !== state.diffSeq) return
     // Git lists untracked files last; the sidebar runs in path order, so the review does too.
     if (LIVE.includes(sc)) state.diffAll.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
     state.diffFiles = filterFiles(state.diffAll)
@@ -864,7 +867,7 @@ function renderBody(i) {
   f.rendered = true
   const body = sec.querySelector('.dbody')
   body.removeAttribute('data-lazy'); body.style.minHeight = ''
-  body.innerHTML = f.hunks.map((h, hi) => hunkHTML(h, hi, f.path, f.hunks.length, f)).join('')
+  body.innerHTML = R.bodyHTML(f, (h, hi) => hunkHTML(h, hi, f.path, f.hunks.length, f))
   return true
 }
 
@@ -901,34 +904,11 @@ function refilter() {
   renderDiff()
 }
 
-// The next step of "show more context" for a file: 3 lines, then 12, then the whole file, then back.
-async function expandFile(i) {
-  const f = state.diffFiles[i]
-  if (!f || !state.diffParams) return
-  const next = !f.ctx || f.ctx === 3 ? 12 : f.ctx === 12 ? 100000 : 3
-  const p = new URLSearchParams(state.diffParams)
-  p.set('path', f.path); p.set('context', String(next))
-  if (f.renamedFrom) p.set('oldPath', f.renamedFrom)
-  const params = state.diffParams
-  try {
-    const nf = parseDiff((await api('/api/diff?' + p)).text)[0]
-    // A reload or another scope took over while this loaded; a filter keystroke can move the index.
-    if (!nf || state.diffParams !== params) return
-    nf.ctx = next
-    const j = state.diffAll.findIndex(x => x.path === f.path)
-    if (j >= 0) state.diffAll[j] = nf
-    const k = state.diffFiles.findIndex(x => x.path === f.path)
-    if (k < 0) return
-    if (R.review.sel?.path === f.path) R.review.sel = null
-    state.diffFiles[k] = nf
-    rerenderFile(k)
-    setStatus(next === 100000 ? `${f.path}: whole file` : `${f.path}: ${next} lines of context`)
-  } catch (e) { setStatus(e.message, 'err') }
-}
-
 // The button offers whichever move is left: fold everything while any file is open, else unfold.
 function syncCollapseLabel() {
-  $('#diff-collapse').textContent = state.diffFiles.some(f => !isFolded(f)) ? 'Collapse all' : 'Expand all'
+  const open = state.diffFiles.some(f => !isFolded(f)), b = $('#diff-collapse')
+  b.title = b.ariaLabel = open ? 'Collapse all files' : 'Expand all files'
+  b.dataset.open = open ? '1' : ''
 }
 
 function renderDiff(anchor = null) {
@@ -944,15 +924,23 @@ function renderDiff(anchor = null) {
   syncCollapseLabel()
   const added = files.reduce((s, f) => s + f.added, 0), deleted = files.reduce((s, f) => s + f.deleted, 0)
   const total = state.diffAll?.length ?? files.length
-  $('#diff-summary').innerHTML = files.length ? `${files.length}${total !== files.length ? ` of ${total}` : ''} file${total === 1 ? '' : 's'}  <span class="add">+${added}</span> <span class="del">−${deleted}</span>` : ''
+  const stagedFiles = scope() === 'head' ? files.filter(fullyStaged).length : -1
+  $('#diff-summary').innerHTML = files.length ? `${files.length}${total !== files.length ? ` of ${total}` : ''} file${total === 1 ? '' : 's'}  <span class="add">+${added}</span> <span class="del">−${deleted}</span>${stagedFiles >= 0 ? ` <span class="sum-staged" title="Files with nothing left unstaged"><b>${stagedFiles}</b> of ${files.length} staged</span>` : ''}` : ''
   if (!files.length && total) {
     state.cleanShown = false
-    return diffMessage('No file matches the filter', 'Clear the filter above to see all changed files again.', '', true)
+    return diffMessage('No file matches the filter', 'Clear the filter above to see all changed files again.', emptyAct('clear', 'Clear filter'), true)
   }
   if (!files.length) {
-    const why = { head: state.status && !state.status.head ? ['No commits yet', 'Nothing has been written here yet. When an agent adds files, they show up here and your first commit starts the history.'] : ['Nothing to review', 'The working tree matches HEAD. When an agent writes something, it shows up here.'], worktree: ['No unstaged changes', 'Everything is staged or clean.'], staged: ['Nothing staged', 'Stage files from the sidebar to build a commit.'] }[scope()] || ['No differences', 'These refs point at the same content.']
-    state.cleanShown = scope() === 'head'
-    return diffMessage(...why, state.cleanShown ? cleanHTML() : '')
+    const sc = scope(), staged = [...state.changes.values()].filter(c => c.index && !conflicted(c)).length, unstaged = [...state.changes.values()].filter(c => c.work && !conflicted(c)).length
+    const why = {
+      head: state.status && !state.status.head
+        ? ['No commits yet', 'Nothing has been written here yet. When an agent adds files, they show up here and your first commit starts the history.']
+        : ['Nothing to review', 'The working tree matches HEAD. When an agent writes something, it shows up here.'],
+      worktree: staged ? [`All ${plural(staged, 'file')} ${staged === 1 ? 'is' : 'are'} staged`, 'Nothing is left to stage.', emptyAct('commit', 'Commit them')] : ['No unstaged changes', 'Everything is clean.'],
+      staged: unstaged ? ['Nothing staged', `${plural(unstaged, 'file')} with changes ${unstaged === 1 ? 'is' : 'are'} not staged yet.`, emptyAct('stage-all', 'Stage all changes')] : ['Nothing staged', 'There are no changes to stage.'],
+    }[sc] || ['No differences', 'These refs point at the same content.']
+    state.cleanShown = sc === 'head'
+    return diffMessage(why[0], why[1], state.cleanShown ? cleanHTML() : why[2] || '')
   }
   if (state.fileView) return renderFileView()
   const view = $('#diff'), top = view.scrollTop
@@ -960,12 +948,16 @@ function renderDiff(anchor = null) {
   state.lazy = files.reduce((n, f) => n + f.lines, 0) > LAZY_LINES
   files.forEach(f => { if (!state.lazy) f.rendered = true })
   delete view.dataset.path // only the Files view sets it, so its scroll offset is not reused here
+  // Drawing the diff again (every status tick) must not drop focus from the hunk it was on.
+  const held = document.activeElement?.closest?.('#diff .hunk'), heldAt = held && { path: state.diffFiles[+held.closest('.dfile').dataset.i]?.path, h: held.dataset.h }
   view.innerHTML = files.map(fileHTML).join('')
+  if (heldAt) view.querySelector(`.dfile[data-i="${files.findIndex(f => f.path === heldAt.path)}"] .hunk[data-h="${heldAt.h}"]`)?.focus({ preventScroll: true })
   const index = anchor ? files.findIndex(f => f.path === anchor.path) : -1
   const section = index >= 0 && view.querySelector(`.dfile[data-i="${index}"]`)
   if (section && state.lazy) ensureRendered(index)
   view.scrollTop = section ? offsetIn(section, view) + anchor.off : top
   R.refocusEditor()
+  fillBinarySizes()
   observeLazy()
   state.current = -1
   renderTrace()
@@ -974,12 +966,12 @@ function renderDiff(anchor = null) {
   // the acted hunk. Focus the hunk that took its place (or the next one when it is still listed).
   const fa = state.focusAfter
   state.focusAfter = null
-  const fi = fa ? files.findIndex(f => f.path === fa.path) : -1
-  if (fi >= 0) {
-    const t = hunkAfterAction(fa.before, files[fi].hunks.length, fa.hi)
-    if (t >= 0) goHunk(fi, t)
-  }
+  const t = fa && RD.landing(files, fa, scope(), state.changes)
+  if (t) t.hunk >= 0 ? goHunk(t.file, t.hunk, true) : goFile(t.file)
 }
+
+// One button for an empty review: the thing its sentence tells you to do.
+const emptyAct = (act, label) => `<div class="empty-act"><button class="btn sm" data-empty="${act}">${label}</button></div>`
 
 // ---------- Files view: one changed file at a time, the whole file, no hunk chrome ----------
 // The review's other view. It fetches a file with the whole file as context, so there is nothing to
@@ -1030,7 +1022,6 @@ function setFileView(on) {
   state.fileView = on
   try { localStorage.setItem(storeKey('echo:fileView'), on ? '1' : '') } catch {}
   $('#diff').classList.toggle('fileview', on)
-  $('#file-nav').hidden = !on
   document.querySelectorAll('#view-seg button').forEach(b => {
     const sel = (b.dataset.view === 'file') === on
     b.classList.toggle('on', sel)
@@ -1054,10 +1045,11 @@ $('#file-prev').onclick = () => stepFile(-1)
 $('#file-next').onclick = () => stepFile(1)
 try { if (localStorage.getItem(storeKey('echo:fileView'))) setFileView(true) } catch {}
 
-// ---------- change trace ----------
-// The title bar's picture of the whole diff: one segment per file, one tick per hunk. Additions rise
-// above the baseline and deletions drop below it. A segment grows with the square root of its changed
-// lines, so one huge file cannot squeeze the rest down to nothing.
+// ---------- change map ----------
+// A 20px strip under the Review toolbar: one segment per file, one tick per hunk. Additions rise above the
+// baseline and deletions drop below it. A segment grows with the square root of its changed lines, so one
+// huge file cannot squeeze the rest down to nothing. It is one composite widget: a single Tab stop, ←/→ move
+// between ticks, Enter jumps to the one in focus.
 const tickH = (n, max) => n ? Math.round(2 + max * Math.min(1, Math.sqrt(n / 30))) : 0
 // In All changes, a file with nothing left unstaged has been looked at, so it fades.
 const fullyStaged = f => { const c = scope() === 'head' && state.changes.get(f.path); return !!(c && c.index && !c.work && !conflicted(c)) }
@@ -1065,44 +1057,57 @@ const fullyStaged = f => { const c = scope() === 'head' && state.changes.get(f.p
 
 function renderTrace() {
   const files = state.diffFiles, box = $('#trace')
-  box.hidden = state.config.trace === false
+  box.hidden = state.config.trace === false || state.mode !== 'diff' || !files.length
   if (box.hidden) { box.innerHTML = ''; return }
-  box.classList.toggle('idle', !files.length)
-  if (!files.length) { box.innerHTML = ''; return }
+  const had = box.contains(document.activeElement) && document.activeElement.dataset
   const done = files.map(fullyStaged), fade = done.some(d => !d)
-  const segs = files.map((f, i) => {
-    const n = f.hunks.length
-    const ticks = f.hunks.map((h, hi) => `<i data-h="${hi}" style="left:${((hi + .5) / n * 100).toFixed(2)}%" title="${esc(`${basename(f.path)} · hunk ${hi + 1} of ${n}${h.context ? ` · ${hunkLabel(h.context)}` : ''} · +${h.add} −${h.del}`)}"><span class="a" style="height:${tickH(h.add, 8)}px"></span><span class="d" style="height:${tickH(h.del, 4)}px"></span></i>`).join('')
-    return `<button class="tseg${fade && done[i] ? ' done' : ''}" data-i="${i}" style="flex-grow:${Math.sqrt(f.added + f.deleted + 1).toFixed(2)}" title="${esc(f.path)}  +${f.added} −${f.deleted}"><span class="tks">${ticks}</span><span class="tl">${esc(basename(f.path))}</span></button>`
+  box.innerHTML = files.map((f, i) => {
+    const n = f.hunks.length, c = scope() === 'head' && state.changes.get(f.path)
+    const ticks = n ? f.hunks.map((h, hi) => {
+      const label = RD.tickLabel(f, hi, n, h), staged = RD.isStagedHunk(f, h, scope(), c)
+      return `<button type="button" role="option" class="ctick${staged ? ' staged' : ''}" tabindex="-1" data-i="${i}" data-h="${hi}" style="left:${((hi + .5) / n * 100).toFixed(2)}%" aria-label="${esc(label)}" title="${esc(`${label}${h.context ? ` · ${hunkLabel(h.context)}` : ''}`)}"><span class="a" style="height:${tickH(h.add, 9)}px"></span><span class="d" style="height:${tickH(h.del, 6)}px"></span></button>`
+    }).join('') : `<button type="button" role="option" class="ctick bare" tabindex="-1" data-i="${i}" data-h="-1" style="left:50%" aria-label="${esc(f.path)}" title="${esc(f.path)}"><span class="a" style="height:2px"></span></button>`
+    return `<div class="cseg${fade && done[i] ? ' done' : ''}" role="group" aria-label="${esc(`${f.path}${f.binary ? '' : `, ${f.added} added, ${f.deleted} removed`}`)}" style="flex-grow:${Math.sqrt(f.added + f.deleted + 1).toFixed(2)}" title="${esc(f.path)}  +${f.added} −${f.deleted}">${ticks}</div>`
   }).join('')
-  const staged = scope() === 'head' ? done.filter(Boolean).length : -1
-  box.innerHTML = `<div class="t-strip">${segs}</div>${staged >= 0 ? `<span class="t-staged" title="Files with nothing left unstaged"><b>${staged}</b>/${files.length} staged</span>` : ''}`
   markTrace()
+  if (had) box.querySelector(`.ctick[data-i="${had.i}"][data-h="${had.h}"]`)?.focus({ preventScroll: true })
 }
 
 function markTrace() {
   const box = $('#trace')
-  box.querySelectorAll('.tseg').forEach(s => s.classList.toggle('cur', +s.dataset.i === state.current))
-  box.querySelector('.tks i.cur')?.classList.remove('cur')
-  box.querySelector(`.tseg[data-i="${state.current}"] i[data-h="${state.hunk}"]`)?.classList.add('cur')
+  const ticks = [...box.querySelectorAll('.ctick')]
+  if (!ticks.length) return
+  const cur = ticks.find(t => +t.dataset.i === state.current && +t.dataset.h === state.hunk) || ticks.find(t => +t.dataset.i === state.current) || ticks[0]
+  box.querySelectorAll('.cseg').forEach(sg => sg.classList.toggle('cur', +sg.firstElementChild.dataset.i === state.current))
+  // One roving Tab stop: the tick of the current hunk.
+  for (const t of ticks) { const on = t === cur; t.tabIndex = on ? 0 : -1; t.setAttribute('aria-selected', String(on && +t.dataset.i === state.current)); t.classList.toggle('cur', on && +t.dataset.i === state.current) }
 }
 
-async function goHunk(i, hi) {
+// Takes you to a hunk. `focus` puts keyboard focus on it too (after an action, so focus never falls to the page).
+async function goHunk(i, hi, focus = false) {
   if (state.mode !== 'diff') await setMode('diff')
   const f = state.diffFiles[i]
   if (!f) return
   ensureRendered(i)
   if (isFolded(f)) { state.folded.set(f.path, false); rerenderFile(i) }
-  const view = $('#diff'), el = view.querySelector(`.dfile[data-i="${i}"] .hunk[data-h="${hi}"]`)
+  const view = $('#diff'), el = hi >= 0 && view.querySelector(`.dfile[data-i="${i}"] .hunk[data-h="${hi}"]`)
   if (!el) return goFile(i)
   view.scrollTop = offsetIn(el, view) - 60
-  updateCurrent()
+  updateCurrent(true)
+  if (focus) el.focus({ preventScroll: true })
 }
 
-function renderPos() {
-  const f = state.mode === 'diff' && state.diffFiles[state.current]
-  if (f) statusbar.set('review-pos', { text: `file ${state.current + 1}/${state.diffFiles.length}${state.hunk >= 0 ? ` · hunk ${state.hunk + 1}/${f.hunks.length}` : ''}`, title: 'Current file and hunk', side: 'right', order: 10, modes: ['diff'], priority: 1 })
-  else statusbar.clear('review-pos')
+// The status bar's review items, and the polite announcement of a move made with j/k/n/p.
+function renderPos(announce = false) {
+  const f = state.mode === 'diff' && state.diffFiles[state.current], live = $('#review-live')
+  if (!f) { statusbar.clear('review-pos'); statusbar.clear('review-staged'); if (live) live.textContent = ''; return }
+  const o = RD.overallHunk(state.diffFiles, state.current, state.hunk)
+  statusbar.set('review-pos', { text: `file ${state.current + 1}/${state.diffFiles.length}${o.total ? ` · hunk ${o.at || '–'}/${o.total}` : ''}`, title: 'Current file and hunk. Click to go to a file (⌘K)', onClick: () => openPalette(), side: 'right', order: 10, modes: ['diff'], priority: 1 })
+  if (scope() === 'head') {
+    const n = state.diffFiles.filter(fullyStaged).length
+    statusbar.set('review-staged', { text: `${n} of ${state.diffFiles.length} files staged`, title: 'Files with nothing left unstaged', side: 'right', order: 11, modes: ['diff'] })
+  } else statusbar.clear('review-staged')
+  if (announce && live) live.textContent = `${f.path}, file ${state.current + 1} of ${state.diffFiles.length}${state.hunk >= 0 ? `, hunk ${state.hunk + 1} of ${f.hunks.length}` : ''}`
 }
 
 function rerenderFile(i) {
@@ -1110,6 +1115,7 @@ function rerenderFile(i) {
   if (!sec) return
   state.diffFiles[i].rendered = true
   sec.outerHTML = fileHTML(state.diffFiles[i], i)
+  fillBinarySizes()
   state.current = -1
   updateCurrent()
   // Folding (or expanding) one file shifts every file below it, which can pull a lazily-drawn
@@ -1147,20 +1153,50 @@ function imageDiffHTML(f) {
   return `<div class="dimg">${f.isNew ? '' : fig('before', url(sides[0], f.renamedFrom || f.path))}${f.isDeleted ? '' : fig('after', url(sides[1]))}</div>`
 }
 
+// The sticky file header: where the file is and what happened to it, how big, how far along staging is, and
+// the actions, always on screen. Its path keeps the file name when the room runs out.
+const FILE_ICON = {
+  discard: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5 3 6l2.5 2.5"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg>',
+  more: '<svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg>',
+}
+function pathHTML(f) {
+  const dir = dirname(f.path), old = f.renamedFrom
+  const was = old ? `<span class="dold" title="Renamed from ${esc(old)}">${esc(dirname(old) === dir ? basename(old) : old)}</span><span class="darrow" aria-hidden="true">→</span>` : ''
+  return `<span class="dpath" title="${esc(f.path)}">${was}${dir ? `<span class="ddir"><bdi dir="ltr">${esc(dir)}/</bdi></span>` : ''}<b class="dname">${esc(basename(f.path))}</b></span>`
+}
+
+// A binary file has no hunks: its size, and a way to open it.
+function binaryHTML(f) {
+  const c = state.changes.get(f.path)
+  const size = f.isDeleted ? 'deleted' : '<span class="bsize" data-bsize="' + esc(f.path) + '">…</span>'
+  return imageDiffHTML(f) + `<div class="dnote bin-note"><span>Binary file · ${size}</span>${f.isDeleted ? '' : `<button class="btn sm" data-act="open">Open file</button>`}</div>`
+}
+// The size comes from the file's own response headers, so a big binary is never read.
+function fillBinarySizes() {
+  document.querySelectorAll('#diff [data-bsize]').forEach(async el => {
+    try {
+      const r = await fetch(`${withBase('/api/raw')}?path=${encodeURIComponent(el.dataset.bsize)}`, { method: 'HEAD' })
+      const n = Number(r.headers.get('content-length'))
+      el.textContent = r.ok && n >= 0 ? RD.formatBytes(n) : 'size unknown'
+    } catch { el.textContent = 'size unknown' }
+  })
+}
+
 function fileHTML(f, i) {
   const sc = scope()
   const c = LIVE.includes(sc) ? state.changes.get(f.path) : null
   const folded = isFolded(f)
-  const kind = f.isNew ? 'new' : f.isDeleted ? 'deleted' : 'modified'
-  const letter = f.isNew ? 'A' : f.isDeleted ? 'D' : 'M'
+  const kind = f.renamedFrom ? 'renamed' : f.isNew ? 'new' : f.isDeleted ? 'deleted' : 'modified'
+  const letter = f.renamedFrom ? 'R' : f.isNew ? 'A' : f.isDeleted ? 'D' : 'M'
   const canStage = c && (c.work || conflicted(c)) && sc !== 'staged'
   const canUnstage = c && c.index && !conflicted(c) && sc !== 'worktree'
-  // Discard sits alone at the far left, away from Stage, and is an icon that only turns red on hover.
+  const progress = RD.stagedProgress(f, sc, c)
   const acts = [
     R.notable() ? '<button class="btn quiet sm" data-act="note" title="Add a note for the agent on this whole file">Note</button>' : '',
-    canUnstage ? `<button class="btn quiet sm" data-act="unstage" title="Unstage (u)">${ICON.minus}Unstage</button>` : '',
-    canStage ? `<button class="btn quiet sm do-stage" data-act="stage" title="Stage and go to the next file (s)">${ICON.plus}Stage</button>` : '',
-    `<button class="btn quiet icon xs" data-act="more" aria-haspopup="menu" aria-label="More actions" title="Open, history, more context, discard"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>`,
+    canUnstage ? '<button class="btn sm" data-act="unstage" title="Unstage every change in this file">Unstage file</button>' : '',
+    canStage ? '<button class="btn sm" data-act="stage" title="Stage every change in this file and go to the next one">Stage file</button>' : '',
+    c ? `<button class="btn quiet icon xs danger-hover" data-act="discard" aria-label="Discard changes to ${esc(basename(f.path))}" title="Discard changes to this file">${FILE_ICON.discard}</button>` : '',
+    `<button class="btn quiet icon xs" data-act="more" aria-haspopup="menu" aria-label="More actions for ${esc(basename(f.path))}" title="Open, history, copy path, more context">${FILE_ICON.more}</button>`,
   ].join('')
   const fnotes = !folded && f.path ? R.fileNotesHTML(f) : ''
   const conflictNote = c && conflicted(c) ? `<div class="dnote cf-note">Conflicted — resolve in the <button class="btn sm quiet" data-act="open">Editor</button> with Accept current / incoming / both, or take a whole side from Changes. Staging marks it resolved.</div>` : ''
@@ -1169,23 +1205,25 @@ function fileHTML(f, i) {
   if (lazy) body = ''
   else if (!folded) {
     if (f.note) body = `<div class="dnote">${esc(f.note)}</div>`
-    else if (f.binary) body = imageDiffHTML(f) || `<div class="dnote">Binary file — not shown.</div>`
-    else if (!f.hunks.length) body = `<div class="dnote">${f.renamedFrom ? `Renamed from <b>${esc(f.renamedFrom)}</b>${f.mode ? '; ' : '.'}` : ''}${f.mode ? `Mode changed ${esc(f.mode.from)} → ${esc(f.mode.to)}.` : ''}${!f.renamedFrom && !f.mode ? (f.isNew ? 'Empty new file.' : 'Metadata change only.') : ''}</div>`
-    else body = f.hunks.map((h, hi) => hunkHTML(h, hi, f.path, f.hunks.length, f)).join('')
+    else if (f.binary) body = binaryHTML(f)
+    else if (!f.hunks.length) body = f.renamedFrom && !f.mode ? '' : `<div class="dnote">${f.renamedFrom ? `Renamed from <b>${esc(f.renamedFrom)}</b>${f.mode ? '; ' : '.'}` : ''}${f.mode ? `Mode changed ${esc(f.mode.from)} → ${esc(f.mode.to)}.` : ''}${!f.renamedFrom && !f.mode ? (f.isNew ? 'Empty new file.' : 'Metadata change only.') : ''}</div>`
+    else body = R.bodyHTML(f, (h, hi) => hunkHTML(h, hi, f.path, f.hunks.length, f))
   }
   const unsaved = state.tabs.some(t => t.path === f.path && t.content !== t.saved)
   const why = folded && !state.folded.has(f.path) ? (GENERATED.test(f.path) ? 'generated' : f.lines > 1500 ? 'large' : '') : ''
-  const chips = `${f.renamedFrom ? `<span class="note" title="Renamed from ${esc(f.renamedFrom)}">· renamed from ${esc(basename(f.renamedFrom))}</span>` : ''}${f.mode ? `<span class="note" title="${esc(f.mode.from)} → ${esc(f.mode.to)}">· mode ${esc((f.mode.from || '').slice(-3))}→${esc((f.mode.to || '').slice(-3))}</span>` : ''}`
-  const stat = chips + (f.binary ? '' : `${f.added ? `<span class="add">+${f.added}</span>` : ''}${f.deleted ? `<span class="del">−${f.deleted}</span>` : ''}`)
+  const mode = f.mode ? `<span class="note" title="${esc(f.mode.from)} → ${esc(f.mode.to)}">mode ${esc((f.mode.from || '').slice(-3))}→${esc((f.mode.to || '').slice(-3))}</span>` : ''
+  const counts = f.binary ? '' : `${blocksHTML(f)}${f.added ? `<span class="add">+${f.added}</span>` : ''}${f.deleted ? `<span class="del">−${f.deleted}</span>` : ''}`
+  const stat = mode + counts + (why ? `<span class="note">${why} · ${f.lines.toLocaleString()} lines</span>` : '') + (unsaved ? '<span class="note unsaved" title="The diff shows the file on disk; save with ⌘S in the editor">unsaved edits</span>' : '')
   return `<section class="dfile ${folded ? 'folded' : ''}" data-i="${i}">
-    <header class="dfile-head"><span class="fold">▶</span>${badge(letter, kind)}<span class="dpath" title="${esc(f.path)}">${fullPath(f.path)}</span><span class="dstat">${stat}${why ? `<span class="note">· ${why}</span>` : ''}${unsaved ? '<span class="note unsaved" title="The diff shows the file on disk; save with ⌘S in the editor">· unsaved edits</span>' : ''}</span><span class="spacer"></span><span class="dacts">${acts}</span></header>
+    <header class="dfile-head"><button class="fold" aria-expanded="${!folded}" aria-label="${folded ? 'Show' : 'Hide'} the diff of ${esc(basename(f.path))}">▶</button>${badge(letter, kind)}${pathHTML(f)}<span class="dstat">${stat}</span>${progress ? `<span class="dprog${progress === 'Staged' ? ' all' : ''}">${progress}</span>` : ''}${why ? '<button class="btn sm" data-act="unfold">Show diff</button>' : ''}<span class="spacer"></span><span class="dacts">${acts}</span></header>
     <div class="dbody"${lazy ? ` data-lazy style="min-height:${f.lines * 20 + f.hunks.length * 44}px"` : ''}>${conflictNote}${fnotes}${body}</div>
   </section>`
 }
 
 const rowClass = l => l.t === 'add' ? 'r-add' : l.t === 'del' ? 'r-del' : l.t === 'meta' ? 'r-meta' : ''
 // data-n is the line in the new version; double-clicking any line opens the editor there.
-const textCell = (l, cls) => `<span class="tx ${cls}" data-n="${l.n ?? l.at}"${R.lineAttr(l)}>${l.html || esc(l.text) || ' '}</span>`
+// A staged hunk of a partly staged file is numbered against the index, so it cannot jump to a line on disk.
+const textCell = (l, cls, jump = true) => `<span class="tx ${cls}"${jump ? ` data-n="${l.n ?? l.at}"` : ''}${R.lineAttr(l)}>${l.html || esc(l.text) || ' '}</span>`
 
 // Each hunk is colored as two streams, old (context + deleted) and new (context + added), so a
 // comment or string that opens above a line still colors it. Context rows take the new stream's color.
@@ -1231,12 +1269,12 @@ function hunkLabel(line) {
 // found, its size, and the lines it covers in the new version. The raw @@ range stays as the tooltip.
 function hunkHTML(h, hi, path, total, f) {
   if (!h.colored) colorHunk(h, path)
-  const split = state.config.diffMode === 'split'
+  const split = state.config.diffMode === 'split' && !stackedOnly.matches
   const label = hunkLabel(h.context)
   const nums = h.lines.filter(l => l.n != null), olds = h.lines.filter(l => l.o != null)
   const span = (a, b, word) => a === b ? `${word} ${a}` : `${word}s ${a}–${b}`
   const where = nums.length ? span(nums[0].n, nums.at(-1).n, 'line') : olds.length ? span(olds[0].o, olds.at(-1).o, 'old line') : h.range
-  return `<div class="hunk ${split ? 'split' : ''}" data-h="${hi}"><div class="hunk-head" title="${esc(`${h.range} ${h.context}`.trim())}"><span class="hpill"><span class="hrange">${esc(where)}</span>${label ? `<span class="hctx">${esc(label)}</span>` : ''}</span>${f ? R.hunkActsHTML(f, h, hi) : ''}</div>${split ? splitRows(h, f, hi) : stackedRows(h, f, hi)}</div>`
+  return `<div class="hunk${split ? ' split' : ''}${R.hunkClass(f, h)}" data-h="${hi}" tabindex="-1" role="group" aria-label="Hunk ${hi + 1} of ${total}">${R.hunkHeadHTML(f, h, hi, total, where, label)}${split ? splitRows(h, f, hi) : stackedRows(h, f, hi)}</div>`
 }
 
 // The speech bubble in a line-number cell: it appears when the pointer is over the number, and stays
@@ -1249,28 +1287,32 @@ function pickedClass(f, hi, line) {
   return pick && pick.path === f?.path && pick.hi === hi && pick.lines.has(line.i) ? ' lsel' : ''
 }
 
+const CBX = '<i class="cbx" aria-hidden="true"></i>'
 function stackedRows(h, f, hi) {
+  const jump = !(f?.sides && h.side === 'index'), pick = !!f && R.canPick(f, h)
   return h.lines.map(l => {
-    const noted = R.hasNoteAt(f, l)
+    const noted = !(f?.sides && h.side === 'index') && R.hasNoteAt(f, l)
     const cls = rowClass(l) + (noted ? ' noted' : '') + pickedClass(f, hi, l)
     const sign = l.t === 'add' ? '+' : l.t === 'del' ? '−' : ''
     const da = R.lineAttr(l)
-    const bubbleOld = l.n == null ? noteBubble(f, l, noted) : ''
-    const bubbleNew = l.n != null ? noteBubble(f, l, noted) : ''
-    return `<span class="no ${cls}"${da} title="Select this line to stage or discard just it">${bubbleOld}${l.o ?? ''}</span><span class="no ${cls}"${da}>${bubbleNew}${l.n ?? ''}</span><span class="sg ${cls}"${da} title="Add a note on this line">${sign}</span>${textCell(l, cls)}${f && l.t !== 'meta' ? R.noteRowsHTML(f, hi, l) : ''}`
+    const bubbleOld = l.n == null && jump ? noteBubble(f, l, noted) : ''
+    const bubbleNew = l.n != null && jump ? noteBubble(f, l, noted) : ''
+    const pk = pick && (l.t === 'add' || l.t === 'del')
+    return `<span class="no ${cls}"${da}>${bubbleOld}${l.o ?? ''}</span><span class="no ${cls}"${da}>${bubbleNew}${l.n ?? ''}</span><span class="sg ${cls}${pk ? ' pk' : ''}"${da}${pk ? ' title="Pick this line to stage or discard just it"' : ''}><b class="sgn">${sign}</b>${pk ? CBX : ''}</span>${textCell(l, cls, jump)}${f && l.t !== 'meta' && jump ? R.noteRowsHTML(f, hi, l) : ''}`
   }).join('')
 }
 
 // Split view: old on the left, new on the right. A run of deletions followed by additions is paired
 // row by row; the shorter side is padded with empty cells.
 function splitRows(h, f, hi) {
+  const jump = !(f?.sides && h.side === 'index')
   const side = (l, isNew) => {
     if (!l) return `<span class="no r-none ${isNew ? 'ns' : ''}"></span><span class="tx r-none"></span>`
-    const noted = R.hasNoteAt(f, l)
+    const noted = jump && R.hasNoteAt(f, l)
     const cls = rowClass(l) + (noted ? ' noted' : '') + pickedClass(f, hi, l)
-    return `<span class="no ${cls} ${isNew ? 'ns' : ''}"${R.lineAttr(l)}>${noteBubble(f, l, noted)}${isNew ? l.n : l.o}</span>${textCell(l, cls)}`
+    return `<span class="no ${cls} ${isNew ? 'ns' : ''}"${R.lineAttr(l)}>${jump ? noteBubble(f, l, noted) : ''}${isNew ? l.n : l.o}</span>${textCell(l, cls, jump)}`
   }
-  const notes = l => (f && l ? R.noteRowsHTML(f, hi, l) : '')
+  const notes = l => (f && l && jump ? R.noteRowsHTML(f, hi, l) : '')
   let out = '', dels = [], adds = []
   const flush = () => {
     for (let k = 0; k < Math.max(dels.length, adds.length); k++) out += side(dels[k], false) + side(adds[k], true) + notes(dels[k]) + notes(adds[k])
@@ -1285,6 +1327,9 @@ function splitRows(h, f, hi) {
   return out
 }
 
+// Two columns do not fit a phone: at that size the diff is always stacked, whatever the saved layout.
+const stackedOnly = matchMedia('(max-width: 700px), (pointer: coarse) and (max-width: 900px)')
+stackedOnly.addEventListener('change', () => { if (state.diffFiles.length && state.config.diffMode === 'split') renderDiff() })
 function syncLayoutSwitch(m) {
   document.querySelectorAll('.layout-switch button').forEach(b => {
     const on = b.dataset.layout === m
@@ -1305,15 +1350,6 @@ function setDiffMode(m) {
 // The editor opens on the double-clicked line; line numbers only match the file when the diff's new side is the working tree.
 function openAtLine(path, line) {
   openFile(path, { line: EDITABLE.includes(scope()) ? line : 0, fromReview: true })
-}
-
-function openCurrentHunk() {
-  const f = state.diffFiles[state.current]
-  if (!f || f.isDeleted) return
-  const sec = $(`#diff .dfile[data-i="${state.current}"]`)
-  const h = f.hunks[+(sec?.querySelector('.hunk.current') || sec?.querySelector('.hunk'))?.dataset.h]
-  const first = h?.lines.find(l => l.t === 'add' || l.t === 'del')
-  openAtLine(f.path, first ? first.n ?? first.at : 1)
 }
 
 // Esc in the editor returns to the diff line nearest the caret.
@@ -1338,7 +1374,7 @@ async function backToReview() {
 // Position of an element inside the diff scroller, independent of offsetParent quirks.
 const offsetIn = (el, view) => el.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop
 
-function updateCurrent() {
+function updateCurrent(announce = false) {
   const view = $('#diff')
   const secs = view.querySelectorAll('.dfile')
   let cur = secs.length ? +secs[0].dataset.i : -1
@@ -1357,7 +1393,9 @@ function updateCurrent() {
   view.querySelector('.hunk.current')?.classList.remove('current')
   hunks.find(h => +h.dataset.h === hunk)?.classList.add('current')
   markTrace()
-  renderPos()
+  $('#file-prev').disabled = cur <= 0
+  $('#file-next').disabled = cur >= state.diffFiles.length - 1
+  renderPos(announce)
 }
 
 // In the Unstaged or Staged view only the row of the matching group is current; All changes marks both.
@@ -1382,7 +1420,7 @@ function goFile(i) {
   const sec = view.querySelector(`.dfile[data-i="${i}"]`)
   if (!sec) return
   view.scrollTop = offsetIn(sec, view) - 14
-  updateCurrent()
+  updateCurrent(true)
 }
 
 function stepFile(dir) {
@@ -1399,7 +1437,7 @@ function stepHunk(dir) {
   let idx = dir > 0 ? tops.findIndex(t => t > pos + 1) : tops.findLastIndex(t => t < pos - 1)
   if (idx < 0) { if (state.lazy && renderNextLazy(dir)) return stepHunk(dir); return }
   view.scrollTop = tops[idx] - 60
-  updateCurrent()
+  updateCurrent(true)
 }
 
 async function goTo(path, sec = '') {
@@ -2379,6 +2417,7 @@ function setMode(m) {
   statusbar.setMode(m)
   document.querySelectorAll('.mode-switch button').forEach(b => b.classList.toggle('on', b.dataset.mode === m))
   $('#diff-bar').hidden = m !== 'diff'
+  renderTrace()
   $('#log-extra').hidden = m !== 'log' || $('#log-more').getAttribute('aria-expanded') !== 'true'
   $('#file-bar').hidden = m !== 'file'
   $('#log-bar').hidden = m !== 'log'
@@ -4346,23 +4385,26 @@ $('#diff').addEventListener('click', e => {
   else if (act === 'discard') discard([f.path], scope() === 'worktree')
   else if (act === 'more') fileMenu(i, e.target.closest('[data-act]'))
   else if (act === 'note') R.addFileNote(f.path)
+  else if (act === 'unfold') toggleFold(i)
   else if (e.target.closest('.dfile-head')) toggleFold(i)
 })
 // What a file header keeps out of sight: opening it, its history, more context, and discarding.
 function fileMenu(i, anchor) {
-  const f = state.diffFiles[i], sc = scope()
-  const live = LIVE.includes(sc) && state.changes.has(f.path)
+  const f = state.diffFiles[i]
   O.openMenu(anchor, [
     !f.isDeleted && { label: 'Open file', kbd: 'o', run: () => openFile(f.path, { fromReview: true }) },
     state.status?.git && { label: 'File history', run: () => openFileHistory(f.path) },
-    f.hunks.length && { label: f.ctx === 100000 ? 'Context lines: whole file — back to 3 lines' : `Context lines: ${f.ctx || 3} — show more`, run: () => expandFile(i) },
-    live && { sep: true },
-    live && { label: sc === 'worktree' ? 'Discard unstaged changes…' : 'Discard all changes to this file…', danger: true, run: () => discard([f.path], sc === 'worktree') },
+    R.canExpand(f) && { label: 'Expand all context', kbd: 'e', run: () => R.expandAll(f) },
+    { label: 'Copy path', run: () => copyText(f.path) },
   ], { align: 'end', label: 'File actions' })
 }
 $('#diff').addEventListener('click', e => {
-  if (e.target.closest('[data-empty="sync"]')) gitAction({ action: upstream() ? 'sync' : 'publish' })
-  else if (e.target.closest('[data-empty="log"]')) setMode('log')
+  const act = e.target.closest('[data-empty]')?.dataset.empty
+  if (act === 'sync') gitAction({ action: upstream() ? 'sync' : 'publish' })
+  else if (act === 'log') setMode('log')
+  else if (act === 'clear') { clearDiffFilter(); $('#diff-filter').focus() }
+  else if (act === 'commit') { $('.desk').classList.remove('no-tree'); setRail('changes'); $('#commit-message').focus() }
+  else if (act === 'stage-all') stage([...state.changes].filter(([, c]) => c.work && !conflicted(c)).map(([p]) => p), e.target.closest('button'), 'stage-all')
 })
 $('#diff').addEventListener('dblclick', e => {
   const cell = e.target.closest('.tx[data-n]')
@@ -4457,25 +4499,36 @@ $('#more-open').onclick = e => {
   ], { align: 'end', label: 'More' })
 }
 
-// View options: layout, view mode, whitespace, wrapping, word marks, and file filters.
+// View options: what the toolbar has no room for at this width, then whitespace, wrapping, word marks, renames,
+// the change map and which files to show.
 $('#view-open').onclick = e => {
   e.stopPropagation()
-  const cfg = (k, label) => ({ label, checked: state.config[k] !== false, run: () => { const was = state.config[k]; state.config[k] = was === false; post('/api/config', { [k]: state.config[k] }).catch(e => { state.config[k] = was; setStatus(e.message, 'err'); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() }); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() } })
+  const shown = sel => !!$(sel).offsetParent
+  const cfg = (k, label) => ({ label, checked: state.config[k] !== false, run: () => { const was = state.config[k]; state.config[k] = was === false; post('/api/config', { [k]: state.config[k] }).catch(e => { state.config[k] = was; setStatus(e.message, 'err') }); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() } })
+  const status = [['all', 'All files'], ['new', 'New'], ['modified', 'Modified'], ['deleted', 'Deleted'], ['renamed', 'Renamed'], ['noted', 'With notes']]
+    .map(([v, label]) => ({ label, checked: $('#diff-status').value === v, radioGroup: 'status', run: () => { const sel = $('#diff-status'); sel.value = v; sel.dispatchEvent(new Event('change')) } }))
   O.openMenu(e.currentTarget, [
-    { label: 'Hunks view', radioGroup: 'view', checked: !!(!state.fileView), run: () => setFileView(false) },
-    { label: 'Whole file view', radioGroup: 'view', checked: !!(state.fileView), run: () => setFileView(true) },
-    { label: 'Stacked diff', radioGroup: 'layout', checked: !!(state.config.diffMode !== 'split'), run: () => setDiffMode('unified') },
-    { label: 'Split diff', radioGroup: 'layout', checked: !!(state.config.diffMode === 'split'), run: () => setDiffMode('split') },
-    { sep: true },
-    { label: 'Hide whitespace changes', checked: !!($('#ignore-ws').checked), run: () => { $('#ignore-ws').checked = !$('#ignore-ws').checked; loadDiff() } },
-    { label: 'Wrap long lines', checked: !!(state.wrap), run: () => { const b = $('#word-wrap'); b.checked = !b.checked; b.dispatchEvent(new Event('change')) } },
+    !shown('#view-seg') && { heading: 'Review by' },
+    !shown('#view-seg') && { label: 'Hunks', radioGroup: 'view', checked: !state.fileView, run: () => setFileView(false) },
+    !shown('#view-seg') && { label: 'Whole files', radioGroup: 'view', checked: state.fileView, run: () => setFileView(true) },
+    !shown('#view-seg') && { sep: true },
+    !stackedOnly.matches && !shown('.layout-switch') && { heading: 'Layout' },
+    !stackedOnly.matches && !shown('.layout-switch') && { label: 'Stacked', radioGroup: 'layout', checked: state.config.diffMode !== 'split', run: () => setDiffMode('unified') },
+    !stackedOnly.matches && !shown('.layout-switch') && { label: 'Split', radioGroup: 'layout', checked: state.config.diffMode === 'split', run: () => setDiffMode('split') },
+    !stackedOnly.matches && !shown('.layout-switch') && { sep: true },
+    { heading: 'Diff' },
+    { label: 'Hide whitespace changes', checked: !!$('#ignore-ws').checked, run: () => { $('#ignore-ws').checked = !$('#ignore-ws').checked; loadDiff() } },
+    { label: 'Wrap long lines', checked: !!state.wrap, run: () => { const b = $('#word-wrap'); b.checked = !b.checked; b.dispatchEvent(new Event('change')) } },
     cfg('wordDiff', 'Mark changed words'),
     cfg('renames', 'Detect renames'),
+    { label: 'Change map', checked: state.config.trace !== false, run: async () => { await saveSetting({ trace: state.config.trace === false }); renderTrace() } },
     { sep: true },
-    ...[['all', 'Show all files'], ['new', 'Show only new files'], ['modified', 'Show only modified files'], ['deleted', 'Show only deleted files'], ['renamed', 'Show only renamed files'], ['noted', 'Show only files with notes']]
-      .map(([v, label]) => ({ label, checked: $('#diff-status').value === v, radioGroup: 'status', run: () => { const sel = $('#diff-status'); sel.value = v; sel.dispatchEvent(new Event('change')) } })),
-    { sep: true },
-    { label: 'Collapse or expand all files', run: () => $('#diff-collapse').click() },
+    { heading: 'Show' },
+    ...status,
+    !shown('#diff-collapse') && { sep: true },
+    !shown('#diff-collapse') && { label: $('#diff-collapse').dataset.open ? 'Collapse all files' : 'Expand all files', run: () => $('#diff-collapse').click() },
+    !shown('#file-nav') && { label: 'Previous file', kbd: 'p', run: () => stepFile(-1) },
+    !shown('#file-nav') && { label: 'Next file', kbd: 'n', run: () => stepFile(1) },
   ], { align: 'end', label: 'View options' })
 }
 $('#theme-open').onclick = e => { e.stopPropagation(); toggleThemes() }
@@ -5114,8 +5167,20 @@ $('#git-rail').onclick = e => {
   else if (tab) toggleGit(!(gitOpen() && $('#insp').dataset.insp === tab), tab)
 }
 $('#trace').addEventListener('click', e => {
-  const seg = e.target.closest('.tseg')
-  if (seg) goHunk(+seg.dataset.i, +(e.target.closest('[data-h]')?.dataset.h ?? 0))
+  const t = e.target.closest('.ctick')
+  if (t) goHunk(+t.dataset.i, +t.dataset.h)
+})
+// The change map is one Tab stop: arrows move between ticks, Enter (or Space) jumps to the one in focus.
+$('#trace').addEventListener('keydown', e => {
+  const ticks = [...$('#trace').querySelectorAll('.ctick')], at = ticks.indexOf(document.activeElement)
+  if (at < 0) return
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: ticks.length - 1 }[e.key]
+  if (to !== undefined) {
+    e.preventDefault()
+    const t = ticks[Math.max(0, Math.min(ticks.length - 1, to))]
+    ticks.forEach(x => x.tabIndex = x === t ? 0 : -1)
+    t.focus()
+  } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); ticks[at].click() }
 })
 
 // ---------- panel widths ----------
@@ -5400,8 +5465,10 @@ document.addEventListener('keydown', e => {
     case 'p': stepFile(-1); break
     case 'j': state.mode === 'diff' ? stepHunk(1) : vimStep(1); break
     case 'k': state.mode === 'diff' ? stepHunk(-1) : vimStep(-1); break
-    case 'e': if (state.mode === 'diff') openCurrentHunk(); break
+    // s, u, d, e and c act on the current hunk (review.js). A file with no hunks, a binary or a rename, is staged whole.
+    case 'e': case 'd': case 'c': if (R.handleKey(e)) break; return
     case 's': case 'u': {
+      if (R.handleKey(e)) break
       // Only for live scopes: a commit or range diff shows nothing the working tree could stage.
       const sc = scope(), f = state.mode === 'diff' && LIVE.includes(sc) ? state.diffFiles[state.current] : null, c = f && state.changes.get(f.path)
       if (!c) break
@@ -5410,7 +5477,7 @@ document.addEventListener('keydown', e => {
       break
     }
     case 'o': { const p = currentPath(); if (p && state.mode === 'diff' && !state.diffFiles[state.current]?.isDeleted) openFile(p, { fromReview: true }); break }
-    default: if (R.handleKey(e)) break; return
+    default: return
   }
   e.preventDefault()
 })
