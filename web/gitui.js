@@ -12,14 +12,8 @@ export function commitOpts() {
   return { signoff: false, coAuthors: [] }
 }
 
-function meter() {
-  const m = c().$('#msg-meter'), text = c().$('#commit-message').value
-  const lines = text.split('\n'), subject = lines[0].length
-  const longBody = lines.slice(1).some(l => l.length > 72)
-  m.textContent = text ? `${subject}/50${longBody ? ' · wrap body' : ''}` : ''
-  m.classList.toggle('warn', subject > 50 && subject <= 72)
-  m.classList.toggle('bad', subject > 72 || longBody)
-}
+// The summary counter and the description warning are painted by commitbox.js on every input.
+const meter = () => c().$('#commit-message').dispatchEvent(new Event('input'))
 
 let template = ''
 export async function loadTemplate() {
@@ -266,9 +260,6 @@ export function pullMenuItems() {
 export const openPullMenu = anchor => openMenu(anchor, pullMenuItems(), { align: 'end', label: 'Pull options' })
 
 export function init() {
-  const box = c().$('#commit-message')
-  box.addEventListener('input', meter)
-  meter()
   loadTemplate()
   c().$('#pull-more')?.addEventListener('click', e => openPullMenu(e.currentTarget))
 }

@@ -27,6 +27,8 @@ import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
 import * as TD from './tabdrag.js'
 import * as MC from './multicursor.js'
 import { notify } from './notify.js'
+import { initCommitBox } from './commitbox.js'
+import { checkState, twinSec, partlyTitle, withRenamed, renameLabel, groupTotals, moveIndex, rangeKeys, neighborKey, splitMessage, composeMessage, summaryCounter, longBodyLines, commitCheck, commitLabel, stayLine } from './changes.js'
 import { statusbar } from './statusbar.js'
 import { banner } from './banner.js'
 import { describeDone, failTitle, progressLabel } from './gitmsg.js'
@@ -36,7 +38,7 @@ const state = {
   amending: false, fileView: false, fileIdx: 0, filePath: '',
   tree: [], treeExtra: [], ignKids: new Map(), ignoredFiles: new Set(), treeStale: true, tabs: [], active: -1, selected: '',
   status: null, changes: new Map(), folded: new Map(),
-  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '', branchFocusKey: '', queueFocusKey: '',
+  config: { vim: false, theme: 'system', diffMode: 'unified' }, mode: 'diff', rail: 'changes', dirOpen: new Map(), treeFocusKey: '', branchFocusKey: '', queueFocusKey: '', queueFocusIdx: -1,
   diffFiles: [], diffSeq: 0, current: -1, hunk: -1, commit: '', returnTo: '', statusSeq: 0,
   // diffStale: the diff missed an update while Files mode was showing; it reloads on the way back to Review.
   diffStale: false, diffReady: Promise.resolve(), diffScroll: 0,
@@ -202,15 +204,17 @@ function setRail(rail) {
   state.rail = rail
   document.querySelectorAll('.rail-switch button').forEach(b => { b.classList.toggle('on', b.dataset.rail === rail); b.setAttribute('aria-selected', String(b.dataset.rail === rail)) })
   $('#tree-panel').classList.toggle('rail-files', rail === 'files')
-  $('#queue').hidden = rail !== 'changes'
+  $('#qwrap').hidden = rail !== 'changes'
   $('#files-pane').hidden = rail !== 'files'
   $('#branches').hidden = rail !== 'branches'
   $('#search-pane').hidden = rail !== 'search'
   $('#notes').hidden = rail !== 'notes'
   $('#commit-dock').hidden = rail !== 'changes' || state.status?.git === false
-  $('[data-rail="search"]').hidden = rail !== 'search'
   $('.filter-row').hidden = rail === 'search' || rail === 'notes'
-  $('#file-filter').placeholder = rail === 'branches' ? 'Filter branches' : 'Filter paths'
+  const noun = rail === 'branches' ? 'branches' : rail === 'files' ? 'files' : 'changed files'
+  $('#file-filter').placeholder = 'Filter ' + noun
+  $('#file-filter').setAttribute('aria-label', 'Filter ' + noun)
+  renderFilterNote(0, 0)
   if (rail === 'files') ensureTree().then(renderTree)
   else if (rail === 'branches') renderBranches()
   else if (rail === 'search') $('#search-input').focus()
@@ -303,9 +307,9 @@ const ICON = {
   unfold: '<svg class="i" viewBox="0 0 16 16"><path d="M4 2.5 8 6l4-3.5M4 6.5 8 10l4-3.5"/></svg>',
 }
 const GROUPS = [
-  { sec: 'merge', label: 'Merge changes', has: c => conflicted(c) },
-  { sec: 'staged', label: 'Staged changes', has: c => !conflicted(c) && !!c.index },
-  { sec: 'work', label: 'Changes', has: c => !conflicted(c) && !!c.work },
+  { sec: 'merge', label: 'Conflicts', has: c => conflicted(c) },
+  { sec: 'staged', label: 'Staged', has: c => !conflicted(c) && !!c.index },
+  { sec: 'work', label: 'Unstaged', has: c => !conflicted(c) && !!c.work },
 ]
 // Each group's letter describes its own side: code[0] for the index, code[1] for the working tree.
 function sideTag(c, sec) {
@@ -313,21 +317,6 @@ function sideTag(c, sec) {
   return badge(y, c.code === '??' ? 'untracked' : codeWord[y] || y)
 }
 const sideStat = st => !st ? '' : st.binary ? '<span class="faint">bin</span>' : `${st.added ? `<span class="add">+${st.added}</span>` : ''}${st.deleted ? `<span class="del">−${st.deleted}</span>` : ''}`
-// A group header totals the same per-side counts its rows carry, so a partly staged file counts once in
-// each group it appears in. A binary file has no line counts to add, so it is called out instead.
-function groupStat(rows, sec) {
-  const key = sec === 'staged' ? 'index' : sec === 'work' ? 'work' : null
-  if (!key) return ''
-  let added = 0, deleted = 0, bin = false
-  for (const c of rows) {
-    const st = c[key]
-    if (!st) continue
-    if (st.binary) { bin = true; continue }
-    added += st.added; deleted += st.deleted
-  }
-  const nums = `${added ? `<span class="add">+${added}</span>` : ''}${deleted ? `<span class="del">−${deleted}</span>` : ''}`
-  return `${nums}${bin ? (nums ? ' ' : '') + '<span class="faint">bin</span>' : ''}`
-}
 // A row's share of the biggest change in the list, split into added and deleted. The square root
 // keeps a one-line fix visible beside a 500-line file.
 function churnBar(st, most) {
@@ -338,7 +327,7 @@ function churnBar(st, most) {
   const w = Math.max(8, Math.sqrt(n / most) * 100)
   return `<span class="churn"><span style="width:${w.toFixed(1)}%"><i class="p" style="flex:${st.added}"></i><i class="m" style="flex:${st.deleted}"></i></span></span>`
 }
-const iconBtn = (act, icon, title) => `<button class="btn quiet icon xs" data-act="${act}" title="${title}">${icon}</button>`
+const iconBtn = (act, icon, title, name = '') => `<button class="btn quiet icon xs" data-act="${act}" tabindex="-1" title="${title}" aria-label="${title.replace(/ \(.*/, '')}${name ? ' ' + esc(name) : ''}">${icon}</button>`
 // The group a row belongs to decides which scope shows its diff: staged rows the index, the rest the working tree.
 const secScope = sec => sec === 'staged' ? 'staged' : 'worktree'
 
@@ -353,105 +342,139 @@ function hadQueueFocus(q) {
   return !!a?.dataset?.k && q.contains(a)
 }
 
+const CHEVRON = '<svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>'
+const MORE_ICON = '<svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/></svg>'
+const secName = { merge: 'Conflicts', staged: 'Staged', work: 'Unstaged' }
+
+function renderFilterNote(shown, total) {
+  const note = $('#filter-note'), f = $('#file-filter').value.trim()
+  $('#filter-clear').hidden = !f
+  const on = !!f && state.rail === 'changes' && total > 0
+  note.hidden = !on
+  note.textContent = on ? `${shown} of ${plural(total, 'changed file')} match` : ''
+}
+
+// The Changes list is one listbox widget: one Tab stop, ↑↓ Home End move, Space stages or unstages,
+// Enter opens the diff, ⌘↵ opens the editor, Backspace discards (after a confirm), Shift+↑↓ extends
+// the selection. Group headers sit outside the listboxes, with real buttons, so they stay reachable.
 function renderQueue() {
   const q = $('#queue')
   const all = [...state.changes.values()]
   $('#change-count').textContent = all.length || ''
-  if (state.status && !state.status.git) {
-    q.innerHTML = `<div class="empty"><b>Not a Git repository</b>Browsing and editing still work; Git actions are off.</div>`
-    return
-  }
-  if (!all.length && state.status?.error) {
-    q.innerHTML = errCardHTML('Can’t read changes', state.status.error)
-    return
-  }
-  if (!all.length) {
-    q.innerHTML = `<div class="empty"><b>No changes</b>The working tree matches HEAD.<div class="empty-act"><button class="btn sm quiet" data-qempty="files">Browse files</button></div></div>`
-    return
-  }
-  const filter = $('#file-filter').value.toLowerCase()
-  const list = all.filter(c => !filter || c.path.toLowerCase().includes(filter))
+  const empty = html => { q.innerHTML = html; q.removeAttribute('role'); delete q.dataset.html; renderFilterNote(0, 0); renderPickBar() }
+  if (state.status && !state.status.git) return empty(`<div class="empty"><b>Not a Git repository</b>Browsing and editing still work; Git actions are off.</div>`)
+  if (!all.length && state.status?.error) return empty(errCardHTML('Can’t read changes', state.status.error))
+  if (!all.length) return empty(`<div class="empty"><b>No changes</b>The working tree matches HEAD.<div class="empty-act"><button class="btn sm quiet" data-qempty="files">Browse files</button></div></div>`)
+  const filter = $('#file-filter').value.trim().toLowerCase()
+  const list = all.filter(c => !filter || c.path.toLowerCase().includes(filter) || (c.from || '').toLowerCase().includes(filter))
+  renderFilterNote(list.length, all.length)
   const shown = new Set(GROUPS.filter(g => !state.qClosed.has(g.sec)).flatMap(g => list.filter(g.has).map(c => qkey(g.sec, c.path))))
   for (const k of state.qsel) if (!shown.has(k)) state.qsel.delete(k)
   const size = st => st && !st.binary ? st.added + st.deleted : 0
   const most = Math.max(1, ...list.flatMap(c => [size(c.index), size(c.work)]))
   const row = (c, sec) => {
+    const k = qkey(sec, c.path), st = sec === 'staged' ? c.index : sec === 'work' ? c.work : null
+    const cs = checkState(c, sec), twin = twinSec(c, sec)
+    const gone = sec === 'staged' ? c.code[0] === 'D' : sec === 'work' && c.code[1] === 'D'
+    const letter = sec === 'staged' ? c.code[0] : sec === 'work' ? (c.code === '??' ? 'A' : c.code[1]) : 'U'
+    const word = c.code === '??' ? 'untracked' : codeWord[letter] || letter
+    const stats = st ? (st.binary ? 'binary' : `+${st.added} −${st.deleted}`) : ''
+    const dir = dirname(c.path)
+    const label = `${basename(c.path)}${dir ? ' in ' + dir : ''}${c.from ? `, renamed from ${c.from}` : ''}, ${word}${stats ? ', ' + stats : ''}, ${twin ? 'partly staged' : sec === 'staged' ? 'staged' : sec === 'merge' ? 'conflicted' : 'not staged'}`
     const acts = [
-      c.code[1] !== 'D' && c.code !== 'D ' ? iconBtn('open', ICON.open, 'Open file') : '',
-      sec === 'work' ? iconBtn('discard', ICON.discard, c.code === '??' ? 'Delete this untracked file' : 'Discard unstaged changes') : '',
-      sec === 'merge' ? `<button class="btn quiet xs" data-act="ours" title="Take our side of the whole file (the branch you are on; during a rebase, the branch being rebased onto)">Ours</button><button class="btn quiet xs" data-act="theirs" title="Take their side of the whole file">Theirs</button>` : '',
-      sec === 'staged' ? iconBtn('unstage', ICON.minus, 'Unstage') : iconBtn('stage', ICON.plus, sec === 'merge' ? 'Mark resolved (stage)' : 'Stage'),
+      sec === 'merge' ? `<button class="btn quiet xs" data-act="ours" tabindex="-1" title="Take our side of the whole file (the branch you are on; during a rebase, the branch being rebased onto)">Ours</button><button class="btn quiet xs" data-act="theirs" tabindex="-1" title="Take their side of the whole file">Theirs</button>` : '',
+      !gone ? iconBtn('open', ICON.open, 'Open in editor (⌘↵)', basename(c.path)) : '',
+      sec === 'work' ? iconBtn('discard', ICON.discard, c.code === '??' ? 'Delete this untracked file (⌫)' : 'Discard unstaged changes (⌫)', basename(c.path)) : '',
     ].join('')
-    const st = sec === 'staged' ? c.index : sec === 'work' ? c.work : null
-    return `<div class="qrow${state.qsel.has(qkey(sec, c.path)) ? ' picked' : ''}" tabindex="-1" data-k="${esc(qkey(sec, c.path))}" data-path="${esc(c.path)}" data-sec="${sec}" title="${esc(c.path)}${st && !st.binary ? `  +${st.added} −${st.deleted}` : ''}">
-      ${sideTag(c, sec)}<span class="qpath">${nameFirst(c.path)}</span>
+    const boxTitle = sec === 'merge' ? 'Mark resolved (stage)' : sec === 'staged' ? 'Unstage (Space)' : 'Stage (Space)'
+    return `<div class="qrow${gone ? ' gone' : ''}${state.qsel.has(k) ? ' picked' : ''}" role="option" aria-selected="${state.qsel.has(k)}" tabindex="-1" aria-label="${esc(label)}" data-k="${esc(k)}" data-path="${esc(c.path)}" data-sec="${sec}"${twin ? ` data-twin="${twin}"` : ''} title="${esc(c.path)}${c.from ? ' ← ' + esc(c.from) : ''}${twin ? '\n' + esc(partlyTitle(c)) : ''}">
+      <label class="check qcheck" title="${boxTitle}"><input type="checkbox" tabindex="-1" data-qbox aria-label="${boxTitle.replace(/ \(.*/, '')} ${esc(basename(c.path))}"${cs === 'checked' ? ' checked' : ''}${cs === 'mixed' ? ' aria-checked="mixed"' : ''}></label>
+      ${sideTag(c, sec)}<span class="qpath"><b>${esc(basename(c.path))}</b>${c.from ? `<i class="qfrom">← ${esc(renameLabel(c))}</i>` : dir ? `<i>${esc(dir)}</i>` : ''}</span>
       <span class="qacts">${acts}</span>
-      <span class="qmeta">${churnBar(st, most)}</span>
+      <span class="qstats">${st ? `<span class="qnum">${sideStat(st)}</span>${churnBar(st, most)}` : ''}</span>
     </div>`
   }
-  const bulk = { staged: iconBtn('unstage-all', ICON.minus, 'Unstage all'), work: iconBtn('discard-all', ICON.discard, 'Discard all unstaged changes') + iconBtn('stage-all', ICON.plus, 'Stage all changes'), merge: iconBtn('stage-all', ICON.plus, 'Mark all resolved (stage)') }
-  let h = pickBar()
+  const bulk = {
+    staged: `<button class="btn quiet sm" data-act="unstage-all">Unstage all</button>`,
+    work: `<button class="btn quiet sm" data-act="stage-all">Stage all</button><button class="btn quiet icon sm" data-act="group-more" aria-haspopup="menu" aria-label="More actions for unstaged files" title="More actions">${MORE_ICON}</button>`,
+    merge: `<button class="btn quiet sm" data-act="stage-all">Mark all resolved</button>`,
+  }
+  let h = ''
   for (const g of GROUPS) {
     const rows = list.filter(g.has)
     if (!rows.length) continue
-    const closed = state.qClosed.has(g.sec)
-    h += `<div class="group-label qgroup" tabindex="-1" data-k="group:${g.sec}" data-sec="${g.sec}"><span class="tw">${closed ? '▸' : '▾'}</span><span class="gname">${g.label}</span><span class="gacts">${bulk[g.sec]}</span><span class="gstat">${groupStat(rows, g.sec)}</span><span class="count">${rows.length}</span></div>`
-    if (!closed) h += rows.map(c => row(c, g.sec)).join('')
+    const closed = state.qClosed.has(g.sec), t = groupTotals(rows, g.sec)
+    const nums = `${t.added ? `<span class="add">+${t.added}</span>` : ''}${t.deleted ? `<span class="del">−${t.deleted}</span>` : ''}${t.binary ? '<span class="faint">bin</span>' : ''}`
+    h += `<section class="qsec" data-sec="${g.sec}"><div class="qhead" data-sec="${g.sec}"><button class="qchev btn quiet icon sm" data-qtoggle aria-expanded="${!closed}" aria-controls="ql-${g.sec}" aria-label="${secName[g.sec]}, ${plural(rows.length, 'file')}" title="${closed ? 'Expand' : 'Collapse'} ${secName[g.sec].toLowerCase()}">${CHEVRON}</button>`
+      + `<span class="qname">${secName[g.sec]}</span><span class="qsum"><span class="qn">${rows.length}<span class="qw"> ${rows.length === 1 ? 'file' : 'files'}</span></span>${nums}</span><span class="qbulk">${bulk[g.sec]}</span></div>`
+    if (!closed) h += `<div class="qlist" id="ql-${g.sec}" role="listbox" aria-multiselectable="true" aria-label="${secName[g.sec]} files">${rows.map(c => row(c, g.sec)).join('')}</div>`
+    h += '</section>'
   }
-  const html = h || `<div class="empty">No changed path matches “${esc(filter)}”.</div>`
+  const html = h || `<div class="empty">No changed file matches “${esc(filter)}”.<div class="empty-act"><button class="btn sm quiet" data-qempty="clear">Clear filter</button></div></div>`
+  q.setAttribute('role', 'group'); q.setAttribute('aria-label', 'Changed files')
   // A status tick that changes nothing must not rebuild the rows under the pointer or keyboard.
+  const hadFocus = hadQueueFocus(q) // read before a rebuild takes the focused row away
   if (q.dataset.html !== html) { q.dataset.html = html; q.innerHTML = html }
-  // One roving Tab stop across group headers and rows (see the queue keydown handler); the
-  // remembered row wins, else the row the review is on, else the first.
-  const keyRows = [...q.querySelectorAll('.qgroup, .qrow')]
+  // One roving Tab stop across every row of every group; the remembered row wins, else the row the
+  // review is on, else the first. A row that left the list (staged, discarded) hands focus to the row now at its place.
+  const keyRows = [...q.querySelectorAll('.qrow')]
   if (!keyRows.some(el => el.dataset.k === state.queueFocusKey)) {
     const cur = currentPath(), sc = scope()
-    const at = keyRows.find(el => el.classList.contains('qrow') && el.dataset.path === cur && (sc === 'head' || secScope(el.dataset.sec) === sc)) || keyRows[0]
+    const at = state.queueFocusIdx >= 0 && hadFocus ? keyRows[Math.min(state.queueFocusIdx, keyRows.length - 1)]
+      : keyRows.find(el => el.dataset.path === cur && (sc === 'head' || secScope(el.dataset.sec) === sc)) || keyRows[0]
     state.queueFocusKey = at?.dataset.k || ''
   }
   keyRows.forEach(el => el.tabIndex = el.dataset.k === state.queueFocusKey ? 0 : -1)
-  if (hadQueueFocus(q)) q.querySelector(`[data-k="${CSS.escape(state.queueFocusKey)}"]`)?.focus({ preventScroll: true })
+  if (hadFocus) q.querySelector(`[data-k="${CSS.escape(state.queueFocusKey)}"]`)?.focus({ preventScroll: true })
   markQueueCurrent()
+  renderPickBar()
 }
 
-// Multi-select in the Changes rail: click picks one, Cmd/Ctrl-click toggles, Shift-click extends from the
-// anchor. A pick lives in one group, since Stage and Unstage only make sense for one side at a time.
+// Multi-select in the Changes list: click picks one, ⌘/Ctrl-click toggles, Shift-click or Shift+↑↓ extends
+// from the anchor. A pick lives in one group, since Stage and Unstage only make sense for one side at a time.
 const qkey = (sec, path) => sec + '\t' + path
 const pickedIn = sec => [...state.qsel].filter(k => k.startsWith(sec + '\t')).map(k => k.slice(sec.length + 1))
 const pickedSec = () => state.qsel.size ? [...state.qsel][0].split('\t')[0] : ''
+const queueRows = () => [...$('#queue').querySelectorAll('.qrow')]
 
-function pickBar() {
-  const sec = pickedSec()
-  if (state.qsel.size < 2 || sec === 'merge') return ''
+// The selection bar overlays the bottom of the list, so rows never move when it appears.
+function renderPickBar() {
+  const bar = $('#pickbar'), sec = pickedSec()
+  const on = state.qsel.size >= 2 && sec !== 'merge'
+  bar.hidden = !on
+  if (!on) { bar.innerHTML = ''; return }
   const staged = sec === 'staged'
-  return `<div class="pickbar"><b>${state.qsel.size} selected</b><span class="grow"></span>`
+  const html = `<b>${state.qsel.size} selected</b><span class="grow"></span>`
     + `<button class="btn sm" data-pick="${staged ? 'unstage' : 'stage'}">${staged ? ICON.minus + 'Unstage' : ICON.plus + 'Stage'}</button>`
-    + `<button class="btn quiet sm" data-pick="stash" title="Stash just these files">Stash</button>`
-    + `<button class="btn quiet sm" data-pick="clear" title="Clear the selection (Esc)">✕</button></div>`
+    + `<button class="btn sm" data-pick="discard">Discard…</button>`
+    + `<button class="btn sm" data-pick="note">Note</button>`
+    + `<button class="btn quiet icon sm" data-pick="clear" title="Clear the selection (Esc)" aria-label="Clear the selection"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>`
+  if (bar.dataset.html !== html) { bar.dataset.html = html; bar.innerHTML = html }
+}
+
+// Keeps the rows' look and aria-selected in step with state.qsel without rebuilding them
+// (replacing the clicked element between pointer events would swallow a double-click).
+function markPicked() {
+  for (const r of queueRows()) {
+    const on = state.qsel.has(r.dataset.k)
+    r.classList.toggle('picked', on)
+    r.setAttribute('aria-selected', String(on))
+  }
+  renderPickBar()
 }
 
 // Returns true when the click only changed the selection, so the caller skips opening the diff.
 function pick(e, sec, path) {
   const k = qkey(sec, path)
-  if (!e.shiftKey && !mod(e)) {
-    // Replacing the clicked element between pointer events swallows dblclick.
-    state.qsel = new Set([k])
-    state.qanchor = k
-    $('#queue .pickbar')?.remove()
-    document.querySelectorAll('#queue .qrow.picked').forEach(row => row.classList.remove('picked'))
-    e.target.closest('.qrow').classList.add('picked')
-    return false
-  }
-  const rows = [...document.querySelectorAll(`.qrow[data-sec="${sec}"]`)].map(r => r.dataset.path)
-  if (e.shiftKey && state.qanchor && state.qanchor.startsWith(sec + '\t') && rows.includes(state.qanchor.slice(sec.length + 1))) {
-    const a = rows.indexOf(state.qanchor.slice(sec.length + 1)), b = rows.indexOf(path)
-    state.qsel = new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => qkey(sec, p)))
-  } else if (mod(e)) {
+  const keys = queueRows().filter(r => r.dataset.sec === sec).map(r => r.dataset.k)
+  if (e.shiftKey && state.qanchor && state.qanchor.startsWith(sec + '\t') && keys.includes(state.qanchor)) {
+    state.qsel = new Set(rangeKeys(keys, state.qanchor, k))
+  } else if (mod(e) || e.shiftKey) {
     if (pickedSec() !== sec) state.qsel.clear()
     state.qsel.has(k) ? state.qsel.delete(k) : state.qsel.add(k)
     state.qanchor = k
-  } else { state.qsel = new Set([k]); state.qanchor = k; renderQueue(); return false }
-  renderQueue()
+  } else { state.qsel = new Set([k]); state.qanchor = k; markPicked(); return false }
+  markPicked()
   return true
 }
 
@@ -542,6 +565,7 @@ let treeRows = [], treeRowKeys = []
 
 function renderTree() {
   if (state.rail !== 'files') return
+  paintTreeActs()
   const filter = $('#file-filter').value.toLowerCase()
   const open = activeTab()?.path
   const root = buildTree(treePaths(), treeExtra())
@@ -656,7 +680,7 @@ const sumStat = (a, b) => a && b ? { ...a, added: a.added + b.added, deleted: a.
 function guessStaged(paths, to) {
   for (const path of paths) {
     const c = state.changes.get(path)
-    if (!c || conflicted(c)) continue
+    if (!c || conflicted(c) || (to === 'work' && c.from)) continue // a staged rename moves as a pair: wait for Git
     if (to === 'staged' && c.work) {
       state.changes.set(path, { ...c, code: (c.code === '??' ? 'A' : c.code[0] !== ' ' ? c.code[0] : c.code[1]) + ' ', index: sumStat(c.index, c.work), work: null, staged: true })
     } else if (to === 'work' && c.index) {
@@ -685,7 +709,8 @@ async function stageMerge(paths, button) {
   return stage(paths, button, 'stage-all')
 }
 const stageIn = (sec, paths, button) => sec === 'merge' ? stageMerge(paths, button) : stage(paths, button, 'stage-all')
-const unstage = paths => { if (!paths.length) return; guessStaged(paths, 'work'); return gitAction({ action: 'unstage', paths }) }
+// A staged rename is one row but two paths; unstaging only the new one would leave the old path's delete staged.
+const unstage = paths => { if (!paths.length) return; paths = withRenamed(paths, state.changes); guessStaged(paths, 'work'); return gitAction({ action: 'unstage', paths }) }
 // Taking a whole file's side throws away the other side, so it asks first.
 // The server snapshots before resolving, and delete conflicts resolve to
 // keep (add) or drop (rm) instead of a checkout.
@@ -1334,7 +1359,11 @@ function updateCurrent() {
 // In the Unstaged or Staged view only the row of the matching group is current; All changes marks both.
 function markQueueCurrent() {
   const cur = currentPath(), sc = scope()
-  document.querySelectorAll('.qrow').forEach(r => r.classList.toggle('current', r.dataset.path === cur && (sc === 'head' || secScope(r.dataset.sec) === sc)))
+  document.querySelectorAll('.qrow').forEach(r => {
+    const on = r.dataset.path === cur && (sc === 'head' || secScope(r.dataset.sec) === sc)
+    r.classList.toggle('current', on)
+    on ? r.setAttribute('aria-current', 'true') : r.removeAttribute('aria-current')
+  })
 }
 
 function currentPath() {
@@ -2377,41 +2406,70 @@ function changeTally() {
   return { conflicts: all.filter(conflicted).length, staged: all.filter(c => !conflicted(c) && c.index), unstaged: all.filter(c => !conflicted(c) && c.work) }
 }
 
-// The tally says what a commit would take; the button and hint say which commit the default is.
+// The header says exactly what a commit would take; the button and the line under the message say which commit the default is.
+const WARN_ICON = '<svg class="i" viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>'
+const stat = t => `${t.added ? `<span class="add">+${t.added}</span>` : ''}${t.deleted ? `<span class="del">−${t.deleted}</span>` : ''}`
+const commitInputs = () => {
+  const t = changeTally(), ns = t.staged.length, nu = t.unstaged.length
+  return { t, ns, nu, staged: ns, unstaged: nu, conflicts: t.conflicts, all: !!state.config.commitAll, takeAll: !!state.config.commitAll && !ns, amending: !!state.amending }
+}
 function renderCommit() {
   // HEAD moved since the message was loaded (checkout, pull, a commit from a terminal): amending would rewrite the wrong commit.
   if (state.amending && state.amendHash && state.amendHash !== state.status?.head) { state.amending = false; state.amendHash = null }
-  const t = changeTally(), all = !!state.config.commitAll
-  const ns = t.staged.length, nu = t.unstaged.length
-  const bits = [ns ? `${ns} staged` : '', nu ? `${nu} unstaged` : ''].filter(Boolean)
-  $('#commit-tally').textContent = bits.join(' · ') || 'Clean'
-  // The button names exactly what it will commit. With something staged that is the staged files; with
-  // nothing staged it either takes everything (Commit stages everything) or waits for a file to be staged.
-  const takeAll = all && !ns
-  const label = takeAll ? (nu ? `Stage ${plural(nu, 'file')} & Commit` : 'Commit') : ns ? `Commit ${plural(ns, 'staged file')}` : 'Commit'
-  $('#commit-label').textContent = state.amending ? `Amend last commit${ns ? ` + ${plural(ns, 'staged file')}` : ''}` : label
+  const c = commitInputs(), { t, ns, nu, takeAll } = c
+  const s = state.status || {}
+  const detached = !!s.branch?.startsWith('detached@')
+  // Header: what this commit is and what it contains.
+  const taking = takeAll ? t.unstaged : t.staged
+  const tot = groupTotals(taking, takeAll ? 'work' : 'staged')
+  $('#commit-title').innerHTML = state.amending ? 'Amend last commit' : detached ? 'Commit <span class="cd-branch">(detached HEAD)</span>' : `Commit to <span class="cd-branch">${esc(s.branch || 'HEAD')}</span>`
+  $('#commit-tally').innerHTML = taking.length ? `${plural(taking.length, 'file')} ${stat(tot)}` : 'Nothing staged'
+  $('#commit-label').textContent = commitLabel(c)
   $('#commit').disabled = state.amending ? false : takeAll ? !nu : !ns
   // The rail and the title bar's Git button carry the same staged badge; one of them is on screen.
   for (const id of ['#rail-staged', '#tb-staged']) { $(id).hidden = !ns; $(id).textContent = ns }
   $('#git-toggle').title = ns ? `Git panel (⌘J) · ${plural(ns, 'file')} staged` : 'Git panel (⌘J)'
-  const hint = $('#commit-hint')
-  const words = state.amending ? `The staged changes${ns ? '' : ' (none yet)'} are added to the last commit with the message below, like git commit --amend.`
-    : takeAll && nu ? `Nothing is staged, so this commits all ${plural(nu, 'change')}, after you confirm.`
-    : !takeAll && !ns ? (nu ? 'Nothing staged yet. Stage files in Changes, or press s in the review.' : '')
-    : nu ? `${plural(nu, 'unstaged change')} ${nu === 1 ? 'stays' : 'stay'} out of this commit.` : ''
-  hint.hidden = !words
-  hint.textContent = words
+  // A stale validation message goes once what it complained about is fixed.
+  if (state.commitErr && commitCheck({ ...c, summary: splitMessage($('#commit-message').value).summary }).ok) state.commitErr = null
+  // One fixed-height slot under the fields: a validation message, the amend banner, the detached warning,
+  // or the line saying what stays out. Switching between them never changes the dock's height.
+  const sl = $('#commit-notice')
+  let html
+  if (state.commitErr) html = `<span class="cd-err" role="alert">${WARN_ICON}<span>${esc(state.commitErr)}</span></span>`
+  else if (state.amending) html = `<div class="cd-bar"><span class="cd-bar-t" title="${esc(state.amendSubject || '')}">Amending <code>${esc((state.amendHash || '').slice(0, 7))}</code>${state.amendSubject ? ` · ${esc(state.amendSubject)}` : ''}</span><button class="btn sm quiet" data-cd="amend-cancel">Cancel</button></div>`
+  else if (detached) html = `<div class="cd-bar"><span class="cd-bar-t" title="Commits made here belong to no branch and can be lost when you switch away">Not on a branch</span><button class="btn sm" data-cd="branch">Create branch…</button></div>`
+  else {
+    const l = stayLine(c)
+    html = l.kind === 'stay' ? `<button class="cd-stay" data-cd="stay">${esc(l.text)}<svg class="i" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>` : l.text ? `<span class="cd-hint">${esc(l.text)}</span>` : ''
+  }
+  if (sl.dataset.html !== html) { sl.dataset.html = html; sl.innerHTML = html }
+  sl.classList.toggle('has-bar', state.amending || (detached && !state.commitErr))
   $('#revert-bar').hidden = true
+}
+$('#commit-notice').addEventListener('click', e => {
+  const k = e.target.closest('[data-cd]')?.dataset.cd
+  if (k === 'amend-cancel') cancelAmend()
+  else if (k === 'stay') openGroup('work')
+  else if (k === 'branch') G.newBranchAt(state.status?.head || 'HEAD')
+})
+function cancelAmend() {
+  state.amending = false; state.amendHash = null; state.amendSubject = ''
+  $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input'))
+  renderCommit()
 }
 
 // The commit split-button menu is built when it opens, from what is true then.
 function commitMenuItems() {
-  const t = changeTally(), all = !!state.config.commitAll, ns = t.staged.length, nu = t.unstaged.length
+  const { ns, nu, all } = commitInputs(), remotes = (state.status?.remotes || []).length
+  const stageAll = nu && !state.amending && (ns || !all)
+  const grp1 = [
+    !state.amending && { id: 'push', label: 'Commit & push', kbd: '⌘⇧↵', disabled: !remotes, title: remotes ? '' : 'No remote to push to', run: () => commitAndPush(!!all && !ns) },
+    stageAll && { id: 'all', label: ns ? `Stage ${plural(nu, 'more file')} & commit` : 'Stage all & commit', run: () => doCommit(true) },
+  ].filter(Boolean)
   return [
-    nu && !state.amending && (ns || !all) && { id: 'all', label: ns ? `Stage ${plural(nu, 'more file')} & commit` : 'Stage all & commit', run: () => doCommit(true) },
-    state.amending
-      ? { id: 'amend-cancel', label: 'Cancel amend', run: () => { state.amending = false; $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')); renderCommit() } }
-      : { id: 'amend', label: 'Amend last commit (edit message)', run: () => amend() },
+    ...grp1,
+    grp1.length && { sep: true },
+    { id: 'amend', label: 'Amend last commit…', title: 'Edit the last commit’s message and add what is staged', run: () => amend() },
     { id: 'amend-keep', label: 'Amend, keep message', disabled: !ns, title: ns ? 'Add the staged changes to the last commit and keep its message' : 'Nothing is staged to add to the last commit', run: () => gitAction({ action: 'amend:noedit', ...G.commitOpts() }, $('#commit')) },
     { sep: true },
     { id: 'undo', label: 'Undo last commit…', danger: true, title: 'Move the branch back one commit; its changes stay staged', run: () => undoLastCommit() },
@@ -2424,7 +2482,7 @@ async function amend() {
   const box = $('#commit-message')
   if (box.value.trim() && !G.isTemplate(box.value)) { return gitAction({ action: 'amend', message: box.value, ...G.commitOpts() }, $('#commit')) }
   const head = state.status?.head
-  if (!head) return setStatus('There is no commit to amend yet', 'err')
+  if (!head) return setCommitErr('There is no commit to amend yet')
   try {
     const d = await api('/api/commit?hash=' + encodeURIComponent(head))
     box.value = d.body ? d.subject + '\n\n' + d.body : d.subject
@@ -2432,40 +2490,52 @@ async function amend() {
     // The commit button now amends: it adds what is staged to the last commit with the message in the box.
     state.amending = true
     state.amendHash = head
+    state.amendSubject = d.subject
     renderCommit()
-    setStatus('Edit the message if you like, then press the Amend button')
   } catch (e) { setStatus(e.message, 'err') }
+}
+
+// Input validation shows beside the control, not as a toast.
+function setCommitErr(text, field = '') {
+  state.commitErr = text
+  renderCommit()
+  if (field === 'summary') $('#commit-message').focus()
 }
 
 async function undoLastCommit() {
   const last = state.hist.commits[0]
   if (!last) return setStatus('There is no commit to undo', 'err')
   const pushed = state.status?.tracking && state.status.tracking.ahead === 0 && state.status.tracking.upstream
-  const ok = await ask({ title: 'Undo the last commit', kicker: 'soft reset', tone: pushed ? 'warn' : '', ok: 'Undo commit', html: `<p><span class="mono">${esc(last.short)}</span> ${esc(last.subject)}</p><p>The branch moves back one commit and its changes stay staged.</p>${pushed ? '<p class="note">This commit looks pushed; pushing the branch afterwards needs a force push.</p>' : ''}` })
+  const ok = await ask({ title: 'Undo the last commit', tone: pushed ? 'warn' : '', ok: 'Undo commit', html: `<p><span class="mono">${esc(last.short)}</span> ${esc(last.subject)}</p><p>The branch moves back one commit and its changes stay staged.</p>${pushed ? '<p class="note">This commit looks pushed; pushing the branch afterwards needs a force push.</p>' : ''}` })
   if (!ok) return
   // The box may hold the undone commit's message from an amend; leaving it would make the next Amend rewrite the parent.
-  if (state.amending) { state.amending = false; $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')); renderCommit() }
+  if (state.amending) cancelAmend()
   gitAction({ action: 'undo:commit' })
 }
 
 // Committing everything is the one commit that reaches past what the user staged, so it always asks.
 async function doCommit(all) {
-  if (state.amending) return amend()
   const message = $('#commit-message').value
-  if (!message.trim()) { setStatus('Write a commit message first', 'err'); $('#commit-message').focus(); return }
+  const c = commitInputs()
+  if (state.amending && !splitMessage(message).summary.trim()) return setCommitErr('Write a commit message first', 'summary')
+  if (state.amending) return amend()
+  const chk = commitCheck({ ...c, summary: splitMessage(message).summary, takeAll: all, all })
+  if (!chk.ok) return setCommitErr(chk.text, chk.field)
+  state.commitErr = null
   if (!all) return gitAction({ action: 'commit', message, ...G.commitOpts() }, $('#commit'))
-  const t = changeTally()
-  if (t.conflicts) return setStatus('Resolve the merge conflicts before staging everything', 'err')
-  if (!t.staged.length && !t.unstaged.length) return setStatus('Nothing to commit')
+  const t = c.t
   const fresh = t.unstaged.filter(c => c.code === '??').length
   const ok = await ask({
-    title: 'Commit everything, staged or not', kicker: 'stages all', tone: 'warn', ok: 'Stage all & Commit',
+    title: 'Commit everything, staged or not', tone: 'warn', ok: 'Stage all & Commit',
     html: `<p class="say">All staged <b>and</b> unstaged changes will be committed.</p>`
       + (t.unstaged.length ? fileListHTML(t.unstaged, 'work') : '')
       + `<div class="dialog-quote">${esc(message.trim())}</div>`
       + `<div class="slip-total"><span>${t.staged.length} already staged · ${t.unstaged.length} to stage</span><span>${fresh ? `${fresh} untracked` : ''}</span></div>`,
   })
-  if (ok) gitAction({ action: 'commit:all', message, ...G.commitOpts() }, $('#commit'))
+  if (ok) return gitAction({ action: 'commit:all', message, ...G.commitOpts() }, $('#commit'))
+}
+async function commitAndPush(all) {
+  if (await doCommit(all)) gitAction({ action: upstream() ? 'push' : 'publish' }, $('#commit'))
 }
 
 // ---------- ledger ----------
@@ -3856,96 +3926,174 @@ function markRail() {
 }
 
 // ---------- wiring ----------
+const batchFor = (sec, path) => state.qsel.size > 1 && state.qsel.has(qkey(sec, path)) ? pickedIn(sec) : [path]
+// Stage or unstage what a row's checkbox, Space or the selection bar means: the other side of this group.
+function toggleStage(sec, paths, button) {
+  if (sec === 'staged') unstage(paths)
+  else stageIn(sec, paths, button)
+}
+// Hands focus to the next row in the group before it leaves, so keyboard staging walks down the list.
+function keepQueueFocus(sec, paths) {
+  const keys = queueRows().filter(r => r.dataset.sec === sec).map(r => r.dataset.k)
+  const gone = new Set(paths.map(p => qkey(sec, p)))
+  const left = keys.filter(k => !gone.has(k))
+  const cur = keys.indexOf(state.queueFocusKey)
+  const next = gone.has(state.queueFocusKey) || cur < 0 ? left.find(k => keys.indexOf(k) > cur) || left[left.length - 1] : ''
+  if (next) state.queueFocusKey = next
+  state.queueFocusIdx = Math.max(0, queueRows().findIndex(r => r.dataset.k === state.queueFocusKey))
+}
+function discardRows(sec, paths) {
+  if (sec === 'work') return discard(paths, true)
+  if (sec === 'staged') return discard(paths, false)
+}
+function openGroup(sec) {
+  state.qClosed.delete(sec)
+  renderQueue()
+  const row = $(`#queue .qrow[data-sec="${sec}"]`)
+  if (!row) return
+  state.queueFocusKey = row.dataset.k
+  queueRows().forEach(el => el.tabIndex = el === row ? 0 : -1)
+  row.focus()
+}
+
 $('#queue').addEventListener('click', e => {
-  if (e.target.closest('[data-qempty="files"]')) return setRail('files')
-  const bar = e.target.closest('[data-pick]')?.dataset.pick
-  if (bar) {
-    const paths = pickedIn(pickedSec())
-    state.qsel.clear()
-    renderQueue() // a cancelled stash prompt leaves nothing refreshing the bar
-    if (bar === 'stage') stage(paths)
-    else if (bar === 'unstage') unstage(paths)
-    else if (bar === 'stash') G.stashFiles(paths)
-    else renderQueue()
-    return
-  }
+  const empty = e.target.closest('[data-qempty]')?.dataset.qempty
+  if (empty === 'files') return setRail('files')
+  if (empty === 'clear') { $('#file-filter').value = ''; return $('#file-filter').dispatchEvent(new Event('input')) }
   const act = e.target.closest('[data-act]')?.dataset.act
-  const group = e.target.closest('.qgroup')
-  if (group) {
-    state.queueFocusKey = group.dataset.k
-    const sec = group.dataset.sec
+  const head = e.target.closest('.qhead')
+  if (head) {
+    const sec = head.dataset.sec
     if (act === 'stage-all') stageIn(sec, groupPaths(sec), e.target.closest('[data-act]'))
     else if (act === 'unstage-all') unstage(groupPaths(sec))
-    else if (act === 'discard-all') discardAll()
-    else { state.qClosed.has(sec) ? state.qClosed.delete(sec) : state.qClosed.add(sec); renderQueue() }
+    else if (act === 'group-more') O.openMenu(e.target.closest('[data-act]'), [{ id: 'discard-all', label: 'Discard all unstaged changes…', danger: true, run: () => discardAll() }], { align: 'end', label: 'More actions for unstaged files' })
+    else { state.qClosed.has(sec) ? state.qClosed.delete(sec) : state.qClosed.add(sec); renderQueue(); $(`#queue .qhead[data-sec="${sec}"] [data-qtoggle]`)?.focus() }
     return
   }
   const row = e.target.closest('.qrow')
   if (!row) return
   state.queueFocusKey = row.dataset.k
   const { path, sec } = row.dataset
-  // A row's own button acts on the whole pick when the row is part of it.
-  const batch = () => state.qsel.size > 1 && state.qsel.has(qkey(sec, path)) ? pickedIn(sec) : [path]
-  if (act === 'stage') stageIn(sec, batch())
-  else if (act === 'unstage') unstage(batch())
-  else if (act === 'ours' || act === 'theirs') resolveWhole(batch(), act)
-  else if (act === 'discard') discard(batch(), true)
+  if (e.target.closest('.qcheck')) {
+    e.preventDefault() // the list re-renders from the new status; the native toggle would only flicker
+    const paths = batchFor(sec, path)
+    keepQueueFocus(sec, paths)
+    return toggleStage(sec, paths)
+  }
+  const batch = () => batchFor(sec, path)
+  if (act === 'ours' || act === 'theirs') resolveWhole(batch(), act)
+  else if (act === 'discard') discardRows(sec, batch())
   else if (act === 'open') openFile(path)
   else if (!pick(e, sec, path)) goTo(path, sec)
 })
-// Changes rows and group headers are keyboard rows (one roving Tab stop over both): arrows
-// move, Enter/Space activates exactly as a plain click does — go to the file's diff, or fold
-// its group. The buttons inside a row keep their native behavior, and ⌘/Shift-click picking
-// stays a mouse gesture.
-function focusQueueRow(idx) {
-  const rows = [...$('#queue').querySelectorAll('.qgroup, .qrow')]
+// Moving the pointer or focus onto a row lights the same file's other row (a partly staged file shows in both groups).
+function markTwin(row) {
+  const q = $('#queue')
+  q.querySelectorAll('.qrow.twin').forEach(r => r.classList.remove('twin'))
+  const twin = row?.dataset.twin
+  if (twin) q.querySelector(`.qrow[data-k="${CSS.escape(qkey(twin, row.dataset.path))}"]`)?.classList.add('twin')
+}
+$('#queue').addEventListener('mouseover', e => markTwin(e.target.closest('.qrow')))
+$('#queue').addEventListener('mouseleave', () => markTwin(null))
+$('#queue').addEventListener('focusin', e => {
+  const row = e.target.closest('.qrow')
+  markTwin(row)
+  if (row) { state.queueFocusKey = row.dataset.k; state.queueFocusIdx = queueRows().indexOf(row) }
+})
+$('#queue').addEventListener('focusout', e => { if (!$('#queue').contains(e.relatedTarget)) markTwin(null) })
+
+function focusQueueRow(idx, rows = queueRows()) {
   if (!rows.length) return
   idx = Math.max(0, Math.min(rows.length - 1, idx))
   state.queueFocusKey = rows[idx].dataset.k
+  state.queueFocusIdx = idx
   rows.forEach(el => el.tabIndex = el.dataset.k === state.queueFocusKey ? 0 : -1)
   rows[idx].focus()
 }
 $('#queue').addEventListener('keydown', e => {
-  if (e.altKey || e.metaKey || e.ctrlKey) return
-  if (e.target.closest('button')) return
-  const el = e.target.closest('.qrow') || e.target.closest('.qgroup')
-  if (!el) return
-  const rows = [...$('#queue').querySelectorAll('.qgroup, .qrow')]
-  const idx = rows.indexOf(el)
+  const row = e.target.closest('.qrow')
+  if (!row || e.target !== row || e.altKey) return
+  const rows = queueRows(), idx = rows.indexOf(row), { path, sec } = row.dataset
   if (idx < 0) return
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
-    e.preventDefault(); e.stopPropagation()
-    focusQueueRow(e.key === 'ArrowDown' ? idx + 1 : e.key === 'ArrowUp' ? idx - 1 : e.key === 'Home' ? 0 : rows.length - 1)
-  } else if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault(); e.stopPropagation()
-    if (el.classList.contains('qgroup')) {
-      const sec = el.dataset.sec
-      state.qClosed.has(sec) ? state.qClosed.delete(sec) : state.qClosed.add(sec)
-      renderQueue()
-    } else goTo(el.dataset.path, el.dataset.sec)
+  const stop = () => { e.preventDefault(); e.stopPropagation() }
+  if (mod(e)) {
+    if (e.key === 'Enter') { stop(); openFile(path) }
+    else if (e.key.toLowerCase() === 'a') { // select the whole group the focus is in
+      stop()
+      state.qsel = new Set(rows.filter(r => r.dataset.sec === sec).map(r => r.dataset.k))
+      state.qanchor = row.dataset.k
+      markPicked()
+    }
+    return
+  }
+  const to = moveIndex(e.key, idx, rows.length)
+  if (to >= 0) {
+    stop()
+    const target = rows[to]
+    if (e.shiftKey && target.dataset.sec === sec) {
+      const keys = rows.filter(r => r.dataset.sec === sec).map(r => r.dataset.k)
+      if (!state.qanchor || !keys.includes(state.qanchor)) state.qanchor = row.dataset.k
+      state.qsel = new Set(rangeKeys(keys, state.qanchor, target.dataset.k))
+      markPicked()
+    } else if (state.qsel.size) { state.qsel.clear(); state.qanchor = target.dataset.k; markPicked() }
+    focusQueueRow(to, rows)
+  } else if (e.key === ' ') {
+    stop()
+    const paths = batchFor(sec, path)
+    keepQueueFocus(sec, paths)
+    toggleStage(sec, paths)
+  } else if (e.key === 'Enter') {
+    stop()
+    goTo(path, sec)
+  } else if (e.key === 'Backspace' || e.key === 'Delete') {
+    stop()
+    const paths = batchFor(sec, path)
+    keepQueueFocus(sec, paths)
+    discardRows(sec, paths)
   }
 })
 $('#queue').addEventListener('dblclick', e => {
   const row = e.target.closest('.qrow')
-  if (row && !e.target.closest('[data-act]') && state.tree.some(f => f.path === row.dataset.path)) openFile(row.dataset.path)
+  if (row && !e.target.closest('[data-act], .qcheck') && state.tree.some(f => f.path === row.dataset.path)) openFile(row.dataset.path)
 })
 $('#queue').addEventListener('contextmenu', e => {
   const row = e.target.closest('.qrow')
   if (!row) return
   e.preventDefault()
   const { path, sec } = row.dataset, c = state.changes.get(path)
-  const paths = state.qsel.size > 1 && state.qsel.has(qkey(sec, path)) ? pickedIn(sec) : [path]
-  popMenu([
-    sec === 'staged' ? { label: 'Unstage', run: () => unstage(paths) } : { label: sec === 'merge' ? 'Mark resolved (stage)' : 'Stage', run: () => stageIn(sec, paths) },
+  const paths = batchFor(sec, path)
+  const many = paths.length > 1
+  O.openMenu({ x: e.clientX, y: e.clientY }, [
+    sec === 'staged' ? { label: 'Unstage', kbd: 'Space', run: () => unstage(paths) } : { label: sec === 'merge' ? 'Mark resolved (stage)' : 'Stage', kbd: 'Space', run: () => stageIn(sec, paths) },
+    { label: 'Open diff', kbd: '↵', disabled: many, run: () => goTo(path, sec) },
+    { label: 'Open in editor', kbd: '⌘↵', disabled: many, run: () => openFile(path) },
     ...(c?.code === '??' ? [{ label: 'Add intent to add (git add -N)', run: () => G.intentToAdd(paths) }] : []),
     { sep: true },
-    { label: 'Open file', run: () => openFile(path) },
-    { label: 'Stash these files…', run: () => G.stashFiles(paths) },
+    { label: 'Stash these files…', run: () => G.stashFiles(withRenamed(paths, state.changes)) },
     { label: 'Add to .gitignore', run: () => G.ignorePaths(paths) },
-    { label: 'Copy path', run: () => copyText(path) },
-    ...(sec === 'work' ? [{ sep: true }, { label: c?.code === '??' ? 'Delete untracked file…' : 'Discard changes…', danger: true, run: () => discard(paths, true) }] : []),
-  ], e.clientX, e.clientY, basename(path))
+    { label: 'Reveal in file manager', disabled: many, run: () => FO.reveal(path) },
+    { label: 'Copy relative path', disabled: many, run: () => copyText(path) },
+    { label: 'Copy file name', disabled: many, run: () => copyText(basename(path)) },
+    ...(sec === 'work' ? [{ sep: true }, { label: c?.code === '??' ? 'Delete untracked file…' : 'Discard changes…', kbd: '⌫', danger: true, run: () => discard(paths, true) }]
+      : sec === 'staged' ? [{ sep: true }, { label: 'Discard staged and unstaged changes (back to HEAD)…', kbd: '⌫', danger: true, run: () => discard(paths, false) }] : []),
+  ], { head: many ? plural(paths.length, 'file') : basename(path) })
 })
+// The selection bar (a sibling of the list, overlaying its bottom edge).
+$('#pickbar').addEventListener('click', async e => {
+  const what = e.target.closest('[data-pick]')?.dataset.pick
+  if (!what) return
+  const sec = pickedSec(), paths = pickedIn(sec)
+  if (what === 'clear') { state.qsel.clear(); markPicked(); return }
+  if (what === 'note') { R.addFileNotes(paths); return }
+  if (what === 'discard') { await discardRows(sec, paths); return }
+  state.qsel.clear()
+  keepQueueFocus(sec, paths)
+  markPicked()
+  if (what === 'stage') stage(paths)
+  else unstage(paths)
+})
+$('#filter-clear').onclick = () => { $('#file-filter').value = ''; $('#file-filter').dispatchEvent(new Event('input')); $('#file-filter').focus() }
+$('#file-filter').addEventListener('keydown', e => { if (e.key === 'Escape' && $('#file-filter').value) { e.preventDefault(); e.stopPropagation(); $('#filter-clear').click() } })
 $('#search-input').oninput = () => scheduleSearch()
 $('#search-input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); scheduleSearch(0) } })
 document.querySelectorAll('.search-opts button').forEach(b => b.onclick = () => {
@@ -4712,6 +4860,17 @@ $('#inline-blame').onchange = async () => {
   }
 }
 $('#new-file').onclick = () => fileAction('create')
+$('#new-folder').onclick = () => { const p = state.selected || activeTab()?.path || ''; FO.newFolder(p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') }
+// Rename and Delete act on the file selected in the tree (or the open tab); the footer names it.
+function paintTreeActs() {
+  const p = state.selected || activeTab()?.path || ''
+  $('#tree-target').textContent = p ? `Selected: ${p}` : 'No file selected'
+  $('#tree-target').title = p
+  for (const [id, verb] of [['#rename-file', 'Rename'], ['#delete-file', 'Delete']]) {
+    $(id).disabled = !p
+    $(id).title = p ? `${verb} ${basename(p)}` : `${verb}: select a file first`
+  }
+}
 $('#rename-file').onclick = () => fileAction('rename')
 $('#delete-file').onclick = () => {
   const p = state.selected || activeTab()?.path
@@ -4872,6 +5031,7 @@ for (const side of ['tree', 'git']) {
     scheduleWidthSave()
   }
 }
+initCommitBox({ onEdit: () => { if (state.commitErr) { state.commitErr = null; renderCommit() } } })
 $('#commit').onclick = () => doCommit(!!state.config.commitAll && !changeTally().staged.length)
 $('#commit-more').onclick = e => O.openMenu(e.currentTarget, commitMenuItems(), { align: 'end', label: 'Other ways to commit' })
 $('#commit-all').onchange = async () => {
@@ -5049,7 +5209,12 @@ document.addEventListener('keydown', e => {
     else if (k === 'd') { e.preventDefault(); setMode(state.mode === 'diff' ? 'file' : 'diff') }
     else if (k === 's') { e.preventDefault(); saveFile() }
     else if (k === 'v' && e.shiftKey && state.mode === 'file' && isMarkdown(activeTab()?.path || '')) { e.preventDefault(); setPreview(!activeTab().preview) }
-    else if (e.key === 'Enter' && e.target.id === 'commit-message') { e.preventDefault(); $('#commit').disabled ? setStatus('Nothing is staged yet', 'err') : $('#commit').click() }
+    else if (e.key === 'Enter' && (e.target.id === 'commit-message' || e.target.id === 'commit-body')) {
+      e.preventDefault()
+      // ⌘↵ commits, ⌘⇧↵ commits and pushes; a blocked commit says why beside the message, whatever the button's state.
+      if (e.shiftKey && !state.amending) return commitAndPush(commitInputs().takeAll)
+      doCommit(commitInputs().takeAll)
+    }
     return
   }
   if (e.key === 'Escape' && find.open && e.target.id === 'editor') { e.preventDefault(); closeFind(false); return }

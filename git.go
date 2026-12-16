@@ -81,6 +81,9 @@ type Change struct {
 	// Conflict marks an unmerged path: both sides changed it, or one deleted what the other changed.
 	Conflict bool   `json:"conflict,omitempty"`
 	Hash     string `json:"hash"`
+	// From is the old path of a staged rename. The pair (a staged delete and a staged add of the same
+	// content) is one entry, coded R, so the sidebar shows one row that acts on both paths.
+	From string `json:"from,omitempty"`
 	// Index is the staged side (HEAD to index) and Work the unstaged side (index to working tree);
 	// each is nil when that side has nothing, so a partly staged file carries both.
 	Index *LineStat `json:"index,omitempty"`
@@ -217,6 +220,7 @@ func (a *App) gitStatus() GitStatus {
 	// Round two. Each numstat is read only when some change needs its side: stats for every tracked
 	// change, index for staged ones, work for unstaged tracked ones. Untracked files are sized from sig.
 	stats, index, work := map[string]Change{}, map[string]Change{}, map[string]Change{}
+	renames := map[string]string{}
 	needStats, needIndex, needWork := false, false, false
 	for _, c := range status.Changes {
 		needStats = needStats || c.Code != "??"
@@ -228,8 +232,9 @@ func (a *App) gitStatus() GitStatus {
 	}
 	if needIndex {
 		run(func() {
-			if out, err := a.git("diff", "--cached", "--numstat", "-z", "--no-renames", "--"); err == nil {
-				index = parseNumstat(out)
+			// -M, unlike the other reads here, so a staged rename arrives as one record and can be paired.
+			if out, err := a.git("diff", "--cached", "--numstat", "-z", "-M", "--"); err == nil {
+				index, renames = parseNumstatRenames(out)
 			}
 		})
 	}
@@ -264,6 +269,7 @@ func (a *App) gitStatus() GitStatus {
 			c.Work = &LineStat{s.Added, s.Deleted, s.Binary}
 		}
 	}
+	status.Changes = pairRenames(status.Changes, renames)
 	status.Reverting = a.gitPathExists("REVERT_HEAD")
 	status.Operation = a.operationInProgress()
 	a.fillRefs(&status)

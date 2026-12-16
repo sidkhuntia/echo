@@ -307,6 +307,12 @@ export function addFileNote(path) {
   noteDialog({ title: `Note on ${path.split('/').pop()}`, kicker: 'whole file', onSave: text => { review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(path) } })
 }
 
+// One whole-file note on each of several files (the Changes selection bar).
+export function addFileNotes(paths) {
+  if (!paths.length) return
+  noteDialog({ title: `Note on ${paths.length} files`, kicker: 'whole file', onSave: text => { for (const path of paths) review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(paths[0]) } })
+}
+
 // A note on lines a..b (1-based, inclusive) of a file's text. Every place that can write a note on
 // lines ends up here: the editor, its line-number icon, and the Markdown preview.
 export function noteOnLines(path, a, b, text) {
@@ -391,9 +397,9 @@ export function renderNotesPane() {
   const byFile = new Map()
   for (const n of [...review.notes].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)) byFile.has(n.path) ? byFile.get(n.path).push(n) : byFile.set(n.path, [n])
   let h = `<div class="notes-head"><b>${open.length}</b> open · ${done} addressed</div>`
-  h += `<div class="notes-acts"><button class="btn sm primary" data-notes="prompt" ${open.length ? '' : 'disabled'} title="Copy the notes with instructions an agent can follow">Copy for agent</button><button class="btn sm" data-notes="plain" ${review.notes.length ? '' : 'disabled'} title="Copy only the file, line and note of each">Copy notes</button></div>`
-  h += `<div class="notes-acts"><button class="btn sm quiet" data-notes="file" title="Add a note to the file you are looking at">+ File note</button><button class="btn sm quiet" data-notes="clear" ${done ? '' : 'disabled'} title="Remove the notes marked Done">Clear done</button><button class="btn sm quiet" data-notes="clear-all" ${review.notes.length ? '' : 'disabled'} title="Delete every note">Clear all</button></div>`
-  if (!review.notes.length) h += `<div class="empty"><b>No notes yet</b>Click the sign column of a diff line, pick lines by their numbers and press <kbd>c</kbd>, or select lines in the editor and use <b>Note</b>. Add a note to a whole file from its header.</div>`
+  h += `<div class="notes-acts"><button class="btn sm primary grow" data-notes="prompt" ${open.length ? '' : 'disabled'} title="Copy the open notes with instructions an agent can follow">Copy for agent</button><button class="btn sm" data-notes="plain" ${review.notes.length ? '' : 'disabled'} title="Copy only the file, line and note of each">Copy notes</button><button class="btn sm quiet" data-notes="file" title="Add a note to the file you are looking at">Add file note</button></div>`
+  if (review.notes.length) h += `<div class="notes-acts notes-tidy"><button class="btn sm quiet" data-notes="clear" ${done ? '' : 'disabled'} title="Remove the notes marked Done">Clear done</button><span class="grow"></span><button class="btn sm quiet danger-text" data-notes="clear-all" title="Delete every note">Clear all…</button></div>`
+  if (!review.notes.length) h += `<div class="empty"><b>No notes yet</b>Click the sign column of a diff line, or select lines in the editor and press <kbd>⌥⌘M</kbd>. Notes you leave here can be copied for your agent.</div>`
   for (const [path, ns] of byFile) {
     h += `<div class="group-label qgroup"><span class="gname">${esc(path.split('/').pop())} <i>${esc(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')}</i></span><span class="count">${ns.length}</span></div>`
     h += ns.map(n => `<div class="nrow${n.done ? ' done' : ''}" tabindex="-1" data-nid="${esc(n.id)}" title="${esc(noteRef(n))}"><span class="nline">${rowRange(n)}</span><span class="ntext">${esc(n.text)}</span><span class="nacts"><button class="hbtn icon" data-nedit title="Edit" aria-label="Edit note">✎</button><button class="hbtn icon" data-ndel title="Delete" aria-label="Delete note">✕</button></span></div>`).join('')

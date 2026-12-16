@@ -109,6 +109,78 @@ func parseNumstat(s string) map[string]Change {
 	return out
 }
 
+// parseNumstatRenames reads `git diff --numstat -z -M` records. A plain record is "added\tdeleted\tpath";
+// a rename is "added\tdeleted\t" followed by the old and the new path as two more fields. Stats are keyed
+// by the new path, and the second result maps each new path to the old one it was renamed from.
+func parseNumstatRenames(s string) (map[string]Change, map[string]string) {
+	stats, renames := map[string]Change{}, map[string]string{}
+	f := strings.Split(s, "\x00")
+	for i := 0; i < len(f); i++ {
+		parts := strings.SplitN(f[i], "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		path := parts[2]
+		if path == "" {
+			if i+2 >= len(f) {
+				break
+			}
+			renames[f[i+2]] = f[i+1]
+			path = f[i+2]
+			i += 2
+		}
+		c := Change{Path: path, Binary: parts[0] == "-"}
+		c.Added, _ = strconv.Atoi(parts[0])
+		c.Deleted, _ = strconv.Atoi(parts[1])
+		stats[path] = c
+	}
+	return stats, renames
+}
+
+// pairRenames folds each staged rename (new path added in the index, old path deleted in the index) into
+// one entry coded R that remembers the old path in From; the old path's own entry goes. Only a pair whose
+// both halves are staged is folded, so an unstaged delete next to a staged add stays two honest entries.
+func pairRenames(changes []Change, renames map[string]string) []Change {
+	if len(renames) == 0 {
+		return changes
+	}
+	at := make(map[string]int, len(changes))
+	for i, c := range changes {
+		at[c.Path] = i
+	}
+	drop := map[int]bool{}
+	for to, from := range renames {
+		ni, nok := at[to]
+		oi, ook := at[from]
+		if !nok || !ook || drop[oi] {
+			continue
+		}
+		n, o := changes[ni], changes[oi]
+		if n.Code[0] != 'A' || o.Code[0] != 'D' || o.Code[1] != ' ' {
+			continue
+		}
+		n.From = from
+		n.Code = "R" + n.Code[1:]
+		// A rename's totals are what its two sides add up, not the add of a whole new file.
+		n.Added, n.Deleted = 0, 0
+		for _, s := range []*LineStat{n.Index, n.Work} {
+			if s != nil {
+				n.Added += s.Added
+				n.Deleted += s.Deleted
+			}
+		}
+		changes[ni] = n
+		drop[oi] = true
+	}
+	out := changes[:0:0]
+	for i, c := range changes {
+		if !drop[i] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // parseCommits reads logFormat records: hash, short, parents, refs, author, unix time, subject.
 func parseCommits(s string) []Commit {
 	out := []Commit{}
