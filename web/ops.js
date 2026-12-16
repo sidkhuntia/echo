@@ -14,7 +14,7 @@ export function renderOpBar() {
   const conflicts = [...ctx.state.changes.values()].filter(c => c.conflict).length
   const verbs = op === 'merge' || op === 'revert' ? ['continue', 'abort'] : ['continue', 'skip', 'abort']
   const tip = { continue: conflicts ? 'Resolve and stage the conflicted files first' : 'Carry on', skip: 'Drop this commit and carry on', abort: 'Go back to how things were before it started' }
-  bar.innerHTML = `<b>${NAMES[op] || op} in progress</b><span>${conflicts ? `${conflicts} conflicted file${conflicts === 1 ? '' : 's'}` : 'no conflicts left'}</span><span class="grow"></span>`
+  bar.innerHTML = `<b>${NAMES[op] || op} in progress</b><span>${conflicts ? `${conflicts} conflicted file${conflicts === 1 ? '' : 's'} — resolve and stage them to continue` : 'no conflicts left'}</span><span class="grow"></span>`
     + verbs.map(v => `<button class="btn sm${v === 'continue' ? ' primary' : ''}" data-op="${v}" title="${ctx.esc(tip[v])}"${v === 'continue' && conflicts ? ' disabled' : ''}>${cap(v)}</button>`).join('')
   bar.hidden = false
 }
@@ -28,11 +28,11 @@ async function opClick(e) {
   const verb = b.dataset.op
   if (opBusy) return
   if (verb === 'abort') {
-    const ok = await ctx.ask({ title: `Abort the ${op}`, kicker: 'goes back', tone: 'warn', ok: 'Abort', html: `<p>The ${op} stops and the repository returns to how it was before it started. Resolutions you made so far are dropped.</p>` })
+    const ok = await ctx.ask({ title: `Abort the ${op}`, tone: 'warn', ok: 'Abort', html: `<p>The ${op} stops and the repository returns to how it was before it started. Resolutions you made so far are dropped.</p>` })
     if (!ok) return
   }
   if (verb === 'skip') {
-    const ok = await ctx.ask({ title: `Skip this commit`, kicker: 'drops it', tone: 'warn', ok: 'Skip', html: `<p>The commit being replayed is dropped, together with any resolutions or staged changes you made for it.</p>` })
+    const ok = await ctx.ask({ title: `Skip this commit`, tone: 'warn', ok: 'Skip', html: `<p>The commit being replayed is dropped, together with any resolutions or staged changes you made for it.</p>` })
     if (!ok) return
   }
   opBusy = true
@@ -156,7 +156,7 @@ async function stageResolved(tab) {
   if (tab.content !== tab.saved && await ctx.saveFile() === false) return
   const text = ctx.activeTab() === tab && ctx.$('#editor').classList.contains('active') ? ctx.$('#editor').value : tab.content
   if (findConflicts(text).length || findIncomplete(text) >= 0) {
-    const ok = await ctx.ask({ title: 'Stage with markers left', kicker: 'marks stay', tone: 'warn', ok: 'Stage anyway',
+    const ok = await ctx.ask({ title: 'Stage with markers left', tone: 'warn', ok: 'Stage anyway',
       html: `<p><b>${ctx.esc(tab.path)}</b> still holds conflict markers. Staging marks it resolved, and the markers will be committed as text.</p>` })
     if (!ok) return
   }
@@ -192,7 +192,7 @@ async function cfClick(e) {
     return ctx.gitAction({ action: 'add', paths: [tab.path] })
   }
   if (act === 'drop') {
-    const ok = await ctx.ask({ title: `Delete ${tab.path.split('/').pop()}`, kicker: 'resolves', tone: 'danger', ok: 'Delete file',
+    const ok = await ctx.ask({ title: `Delete ${tab.path.split('/').pop()}`, tone: 'danger', ok: 'Delete file',
       html: `<p><b>${ctx.esc(tab.path)}</b> will be removed to resolve the conflict. A snapshot is kept first.</p>` })
     if (ok) return ctx.gitAction({ action: 'resolve:' + (kindCache.get(tab.path)?.kind === 'deleted-by-us' ? 'ours' : 'theirs'), paths: [tab.path] })
     return
@@ -200,7 +200,7 @@ async function cfClick(e) {
   if (act === 'ours-file' || act === 'theirs-file') {
     const side = act === 'ours-file' ? 'ours' : 'theirs'
     const label = side === 'ours' ? 'current' : 'incoming'
-    const ok = await ctx.ask({ title: `Take the ${label} whole file`, kicker: 'throws away', tone: 'warn', ok: `Take ${label}`,
+    const ok = await ctx.ask({ title: `Take the ${label} whole file`, tone: 'warn', ok: `Take ${label}`,
       html: `<p>The other side of <b>${ctx.esc(tab.path)}</b> is thrown away for the whole file. A snapshot is kept first, so Restore brings it back.</p>` })
     if (ok) return ctx.gitAction({ action: 'resolve:' + side, paths: [tab.path] })
     return

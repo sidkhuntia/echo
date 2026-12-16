@@ -37,24 +37,36 @@
 .hrow.join > .field { border-radius: var(--r-md) 0 0 var(--r-md); min-width: 0; }
 .hrow.join > .btn { border-radius: 0 var(--r-md) var(--r-md) 0; margin-left: -1px; }
 .hrow.join > .field:focus { position: relative; z-index: 1; }
-.sync { display: flex; align-items: center; gap: var(--sp-1); }
-.sync .btn { height: var(--h-md); }
-.sync .btn:not(.quiet):not(.caret) { flex: 1; }
-.sync .vr { height: 14px; margin: 0 2px; }
-.push-split { flex: 1; }
+/* Sync actions as a 2×2 grid: Pull/Push on row 1, Merge/Rebase on row 2.
+   At the default drawer width nothing shares a row with three others, so no
+   button can be squeezed below its label (audit history F1). */
+.sync { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); }
+.sync .btn { height: var(--h-md); min-width: 0; white-space: nowrap; }
+.sync .vr { display: none; }
+.sync > .btn { width: 100%; }
+.push-split { min-width: 0; }
+.pull-split, .push-split { display: flex; min-width: 0; }
 .push-split .btn, .pull-split .btn { height: var(--h-md); }
 .btn-split .btn.sm { height: var(--h-sm); }
-.push-split #push { flex: 1; border-radius: var(--r-md) 0 0 var(--r-md); }
-.push-split .caret, .pull-split .caret { width: 24px; padding: 0; border-radius: 0 var(--r-md) var(--r-md) 0; border-left: 0; }
-.git-out { margin-top: var(--sp-1); font-size: var(--fs-1); }
-.git-out pre { max-height: 180px; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); background: var(--sunk); border: 1px solid var(--border); border-radius: var(--r-md); font: var(--fs-1)/1.45 var(--mono); white-space: pre-wrap; }
-.git-out.err { padding: var(--sp-2); border-radius: var(--r-md); border: 1px solid var(--del-line); background: var(--del-soft); }
-.git-out.err summary { color: var(--del); font-weight: var(--fw-medium); cursor: pointer; }
+.pull-split #pull { flex: 1; min-width: 0; border-radius: var(--r-md) 0 0 var(--r-md); }
+.push-split #push { flex: 1; min-width: 0; border-radius: var(--r-md) 0 0 var(--r-md); }
+.push-split .caret, .pull-split .caret { flex: none; width: 24px; padding: 0; border-radius: 0 var(--r-md) var(--r-md) 0; border-left: 0; }
 
 .list-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; color: var(--fg-2); font-size: var(--fs-1); }
-.list-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.list-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .list-row b { font: var(--fw-medium) var(--fs-1) var(--mono); color: var(--accent); margin-right: var(--sp-2); }
 .list-row.muted { color: var(--meta); }
+
+/* Stash rows stack: ref + subject on line 1 (always visible), actions on
+   line 2 with the overflow in a ⋯ menu, so no button can crowd the subject
+   out at drawer width (audit history F2). */
+.stash-row { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) 0; font-size: var(--fs-1); color: var(--fg-2); }
+.stash-row + .stash-row { border-top: 1px solid var(--border); }
+.stash-top { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.stash-top b { font: var(--fw-medium) var(--fs-1) var(--mono); color: var(--accent); flex: none; }
+.stash-subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stash-acts { display: flex; align-items: center; gap: var(--sp-1); }
+.stash-acts .sp { flex: 1; }
 
 .commit-row { display: flex; height: 44px; padding: 0 var(--sp-2) 0 var(--sp-1); margin: 0 -8px; border-radius: var(--r-md); cursor: pointer; color: var(--fg-2); font-size: var(--fs-1); position: relative; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .commit-row:hover { background: var(--hover); color: var(--fg); }
@@ -76,13 +88,23 @@
 .c-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); line-height: 1.5; }
 .c-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); color: var(--meta); font-size: var(--fs-1); }
 .c-line.mono, .mono { font-family: var(--mono); }
-.c-hash { font-size: var(--fs-1); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+/* The full hash on one line: never wraps; it ellipsises only when the pane is
+   narrower than 40 mono characters, with the whole id in the tooltip and Copy. */
+.c-hashline { flex-wrap: nowrap; }
+.c-hash { font-size: var(--fs-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .c-link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: var(--fs-1); }
 .c-link:hover { text-decoration: underline; }
-.c-acts { margin-top: var(--sp-1); }
+/* Detail actions: safe ones first at full weight, then a separated group of
+   history-rewriting ones, quieter, each behind its own confirming dialog. */
+.c-acts { margin-top: var(--sp-1); gap: var(--sp-2); flex-direction: column; align-items: flex-start; }
+.c-grouplabel { flex: 0 0 100%; color: var(--meta); font-size: var(--fs-1); }
 .c-acts .btn[disabled] { opacity: .45; cursor: default; }
-.c-subject .chip { flex: none; }
-.c-subject .c-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-actgroup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.c-acts .rewrite .btn { color: var(--meta); }
+.c-acts .rewrite .btn:hover:not([disabled]) { color: var(--fg); }
+.c-acts .c-why { color: var(--meta); }
+.c-subject .chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.c-subject .c-text { flex: 1 1 80px; min-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-files-head { margin-top: var(--sp-0); padding-top: var(--sp-2); border-top: 1px solid var(--border); color: var(--meta); font-size: var(--fs-1); }
 .c-files .tnode { height: var(--row-h-sm); font-size: var(--fs-1); }
 .c-files .tnode:hover { background: var(--hover); }
@@ -96,14 +118,19 @@
 .graph path { fill: none; stroke: var(--g); stroke-width: 1.5; }
 .graph circle { fill: var(--g); stroke: var(--g); stroke-width: 1.5; transition: r var(--dur-fast) var(--ease-out); }
 .graph circle.m { fill: var(--surface); }
+/* Lane colours are a neutral categorical set derived from fg/accent/info —
+   never the add/del (or warn) colours, which mean something else in a diff
+   (audit history F18). */
 .graph .g0 { --g: var(--info); }
-.graph .g1 { --g: var(--add); }
+.graph .g1 { --g: color-mix(in oklch, var(--info) 55%, var(--fg)); }
 .graph .g2 { --g: var(--accent); }
-.graph .g3 { --g: var(--del); }
-.graph .g4 { --g: var(--warn); }
-.graph .g5 { --g: color-mix(in oklch, var(--info) 50%, var(--del)); }
-.graph .g6 { --g: color-mix(in oklch, var(--add) 50%, var(--info)); }
-.graph .g7 { --g: color-mix(in oklch, var(--accent) 50%, var(--del)); }
+.graph .g3 { --g: color-mix(in oklch, var(--accent) 55%, var(--fg-2)); }
+.graph .g4 { --g: var(--syn-keyword, var(--accent)); }
+.graph .g5 { --g: color-mix(in oklch, var(--syn-keyword, var(--accent)) 55%, var(--info)); }
+.graph .g6 { --g: var(--muted); }
+.graph .g7 { --g: color-mix(in oklch, var(--fg) 55%, var(--info)); }
+.graph path.over { stroke-dasharray: 3 3; opacity: .65; }
+.graph .g-over { fill: var(--meta); font-size: var(--fs-1); }
 .lrow.unpushed .graph circle, .commit-row.unpushed .graph circle { fill: var(--sunk); stroke-width: 2; }
 .lrow.sel .graph circle, .commit-row.open .graph circle { stroke: var(--accent); stroke-width: 2.2; }
 .lrow:hover .graph circle { r: 4.5; }
@@ -111,7 +138,7 @@
 .compare { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: var(--fs-1); white-space: nowrap; }
 .compare b { font: var(--fw-medium) var(--fs-1) var(--mono); color: var(--fg); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .compare [data-cmp="diff"] { margin-left: auto; }
-.lgroup { position: sticky; top: 0; z-index: 1; display: flex; gap: var(--sp-2); align-items: baseline; padding: var(--sp-2) var(--sp-4) var(--sp-2); background: var(--chrome); border-bottom: 1px solid var(--border); font-size: var(--fs-1); font-weight: var(--fw-medium); color: var(--fg); }
+.lgroup { position: sticky; top: var(--row-h); z-index: 1; display: flex; gap: var(--sp-2); align-items: baseline; padding: var(--sp-2) var(--sp-4) var(--sp-2); background: var(--chrome); border-bottom: 1px solid var(--border); font-size: var(--fs-1); font-weight: var(--fw-medium); color: var(--fg); }
 .lgroup .faint { font-weight: var(--fw-regular); }
 
 .log-view { position: absolute; inset: 0; display: none; }
@@ -119,13 +146,22 @@
 .log-rows { grid-area: rows; overflow: auto; outline: none; padding: var(--sp-1) 0 40px; background: var(--canvas); }
 .log-detail { grid-area: detail; border-left: 1px solid var(--border); overflow: auto; padding: var(--sp-4) var(--sp-4) 40px; display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-1); color: var(--fg-2); background: var(--chrome); }
 #log-compare { grid-area: cmp; }
-.lrow { display: grid; grid-template-columns: auto minmax(0, 1fr) 150px 80px; align-items: center; gap: var(--sp-3); height: var(--row-h); padding: 0 var(--sp-4) 0 var(--sp-2); font-size: var(--fs-1); color: var(--fg-2); white-space: nowrap; cursor: default; transition: background var(--dur-fast) var(--ease-out); }
+/* One grid for header and rows: graph · subject · hash · author · date.
+   The subject column keeps a floor, so capped ref chips shrink first and can
+   never push the subject out (audit history F3/F5). */
+.lrow, .lhead { display: grid; grid-template-columns: auto minmax(96px, 1fr) 72px 150px 80px; align-items: center; gap: var(--sp-3); height: var(--row-h); padding: 0 var(--sp-4) 0 var(--sp-2); font-size: var(--fs-1); }
+.lrow { color: var(--fg-2); white-space: nowrap; cursor: default; transition: background var(--dur-fast) var(--ease-out); }
+.lhead { position: sticky; top: 0; z-index: 2; background: var(--chrome); border-bottom: 1px solid var(--border); color: var(--meta); }
+.lhead .lh-time { text-align: right; }
 .lrow .graph { display: block; }
 .lrow:hover, .lrow.ctx-open { background: var(--hover); }
 .lrow.sel { background: var(--sel-bg); color: var(--fg); }
 .lsub { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; overflow: hidden; }
-.lsub .chip { flex: none; }
-.ltext, .lauth { overflow: hidden; text-overflow: ellipsis; }
+.lsub .chip { flex: 0 1 auto; min-width: 0; max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
+.lsub .chip.more { flex: none; color: var(--meta); background: var(--sel-bg); cursor: default; }
+.ltext { flex: 1 1 96px; min-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+.lauth { overflow: hidden; text-overflow: ellipsis; }
+.lhash { font-family: var(--mono); color: var(--accent); overflow: hidden; text-overflow: ellipsis; }
 .lauth { color: var(--meta); font-size: var(--fs-1); }
 .ltime { text-align: right; color: var(--meta); font-size: var(--fs-1); }
 .lmore { padding: var(--sp-2) var(--sp-4); font-size: var(--fs-1); }
@@ -140,8 +176,8 @@
   .log-detail { border-left: 0; border-top: 1px solid var(--border); }
 }
 @container stage (max-width: 620px) {
-  .lrow { grid-template-columns: auto minmax(0, 1fr) 72px; }
-  .lauth { display: none; }
+  .lrow, .lhead { grid-template-columns: auto minmax(96px, 1fr) 64px 72px; gap: var(--sp-2); }
+  .lauth, .lh-auth { display: none; }
 }
 
 .tool-sec { border-bottom: 1px solid var(--border); padding: var(--sp-2) 0; }
@@ -149,12 +185,26 @@
 .tool-sec > summary .count { margin-left: auto; }
 .tool-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; font-size: var(--fs-1); }
 .tool-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-row .sub { color: var(--meta); font: var(--fs-1) var(--mono); }
+.tool-row .sub { color: var(--meta); font: var(--fs-1) var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Stacked tool cards (remotes, worktrees, reflog): name/URL lines first —
+   always visible — then one quiet action line, overflow in a ⋯ menu, so
+   nothing overlaps or collapses at drawer width (audit history F15). */
+.tool-card { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) 0; font-size: var(--fs-1); color: var(--fg-2); }
+.tool-card + .tool-card { border-top: 1px solid var(--border); }
+.tool-card .tc-top { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.tool-card .tc-top b { flex: none; font-weight: var(--fw-medium); color: var(--fg); }
+.tool-card .tc-sub { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--meta); font-family: var(--mono); font-size: var(--fs-1); }
+.tool-card .tc-acts { display: flex; align-items: center; gap: var(--sp-1); }
+.tool-card .tc-acts .sp { flex: 1; }
+.tool-rowlink { border: 0; background: none; padding: 0; font: inherit; color: inherit; display: contents; cursor: pointer; text-align: left; }
+.tool-rowlink:hover .nm { color: var(--accent); text-decoration: underline; }
 .tool-form { display: flex; gap: var(--sp-2); margin: var(--sp-2) 0; flex-wrap: wrap; }
 .tool-form .field { flex: 1; min-width: 100px; height: var(--h-sm); }
 .rb-row { display: grid; grid-template-columns: 96px 70px 1fr auto; gap: var(--sp-2); align-items: center; padding: 3px 0; font-size: var(--fs-1); }
 .rb-row .mono { font: var(--fs-1) var(--mono); color: var(--meta); }
 .rb-row.dropped .msg { text-decoration: line-through; opacity: .5; }
+.rb-err { color: var(--del); background: var(--del-soft); border: 1px solid var(--del-line); border-radius: var(--r-sm); padding: var(--sp-2); font-size: var(--fs-1); margin: 0 0 var(--sp-2); }
+.rb-sum { margin: 0 0 var(--sp-2); }
 .rb-msg { grid-column: 3 / -1; }
 .cmp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .cmp-sum { display: flex; gap: var(--sp-4); margin: var(--sp-2) 0; font-size: var(--fs-1); }
@@ -165,4 +215,40 @@
 .im-commits li { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .im-warn { color: var(--warn); }
 .im-bad { color: var(--del); }
+.reset-preview { font-size: var(--fs-1); line-height: 1.5; }
+.reset-preview .undone { margin: var(--sp-1) 0; padding-left: 18px; max-height: 140px; overflow: auto; }
+.reset-preview .note { color: var(--warn); }
 
+/* Branches rail: actions are reachable without hover (audit history F6).
+   shell.css keeps them hover-only for the branch popover; the rail overrides
+   here so ⋯ and Copy sit at rest at reduced opacity and take no width from
+   the name beyond their own buttons. */
+.bref { position: relative; }
+.bref .bmore { opacity: .45; pointer-events: auto; }
+/* Copy name floats over the right edge on hover/focus (it is also in the ⋯ menu), so it never costs the name its width. */
+.bref .bcopy { position: absolute; right: 30px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--hover); }
+.bref .bcopy:focus-visible { opacity: 1; }
+@media (hover: none) { .bref .bcopy { position: static; transform: none; opacity: .45; background: none; } }
+.bref:hover .bmore, .bref:hover .bcopy, .bref:focus-within .bmore, .bref:focus-within .bcopy { opacity: 1; }
+.bref .nm { min-width: 0; }
+.bref .track, .bref .merged { flex: none; }
+.bref .bcur { color: var(--accent); flex: none; font-weight: var(--fw-strong); }
+/* Scoped-review chip: a long commit subject ellipsises inside the chip; the
+   full label is the chip's tooltip (app.js sets it). */
+#scope-chip { max-width: min(46vw, 520px); }
+#scope-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The rail draws its own ✓ (above); shell.css also appends one to current rows. */
+.bref.current .nm::after { content: ''; }
+
+/* One-row filter bar on a phone: search, ref and Filters. Author and Path
+   move into the Filters row (app.js places the nodes at this breakpoint). */
+@media (max-width: 700px) {
+  .desk .toolbar #log-bar { flex-wrap: nowrap; }
+  .desk .toolbar #log-bar .log-q { flex: 1 1 0; min-width: 0; }
+  .desk .toolbar #log-bar #log-ref { flex: none; width: 118px; }
+  #log-summary { display: none; }
+  #log-extra { flex-wrap: wrap; }
+  #log-extra .log-f { flex: 1 1 120px; width: auto; }
+}
+.tool-card .tc-top .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-card .tc-top .sub { flex: none; }

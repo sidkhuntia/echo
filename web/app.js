@@ -12,7 +12,7 @@ import * as G from './gitui.js'
 import { popMenu } from './ui.js'
 import * as O from './overlay.js'
 import { hunkAfterAction } from './hunkfocus.js'
-import { rebaseUI } from './rebase.js'
+import { rebaseUI, rebaseBlockText } from './rebase.js'
 import { compareUI } from './compare.js'
 import * as T from './tools.js'
 import * as Ed from './editor.js'
@@ -22,7 +22,7 @@ import * as Pv from './preview.js'
 import * as FO from './fileops.js'
 import { commands } from './commands.js'
 import { wordRanges, pairRuns, injectMarks } from './wordiff.js'
-import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H } from './graph.js'
+import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H, capRefs, graphOverflow } from './graph.js'
 import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
 import * as TD from './tabdrag.js'
 import * as MC from './multicursor.js'
@@ -45,7 +45,7 @@ const state = {
   expanded: '', details: new Map(), contains: new Map(), cdirClosed: new Set(), cfileFocusKey: '',
   // hist: the History tab (current branch). log: the Log view. refsKey: HEAD plus a ref signature;
   // both reload only when it changes. fromLog: Review was opened from the Log, so Esc goes back.
-  hist: { commits: [], rows: [], seq: 0, error: '', retry: 0 }, log: { commits: [], rows: [], more: false, loading: false, loaded: false, seq: 0, sel: '' },
+  hist: { commits: [], rows: [], seq: 0, error: '', retry: 0 }, log: { commits: [], rows: [], more: false, loading: false, loaded: false, seq: 0, sel: '', rebaseCheck: new Map() },
   refsKey: '', fromLog: false,
   // Branches rail: folders closed by the user, and the rail to restore when leaving the Log.
   bClosed: new Set(), railBeforeLog: '',
@@ -1400,12 +1400,41 @@ async function goTo(path, sec = '') {
 
 // Review always compares with HEAD: All, Unstaged or Staged. A commit or a range of refs is only ever
 // reached from the Log or History, and shows as a chip that takes you back.
+// The scoped-review chip names exactly what is being shown: the commit (short
+// hash and subject) or the range ("main…feature/checkout").
+function scopeChipLabel() {
+  const sc = scope()
+  if (sc === 'commit') {
+    const hash = state.commit || ''
+    const found = [...state.hist.commits, ...state.log.commits].find(c => c.hash === hash)
+    const subj = found?.subject || state.details.get(hash)?.subject || ''
+    return `Commit ${hash.slice(0, 7) || $('#diff-commit').value || ''}${subj ? ' · ' + subj : ''}`.trim()
+  }
+  if (sc === 'range') {
+    const from = $('#diff-from').value.trim(), to = $('#diff-to').value.trim()
+    return from && to ? `${from}…${to}` : 'Comparing'
+  }
+  return ''
+}
+
+// One way out of a scoped review: × and Esc both go back to where the scoped
+// diff was opened from — the Log when it came from there, else the working tree.
+function exitScoped() {
+  if (state.fromLog) { setMode('log'); return }
+  state.fromLog = false
+  setScope('head')
+}
+
 function syncScopeInputs() {
   const sc = scope(), live = ['head', 'worktree', 'staged'].includes(sc)
   document.querySelectorAll('#scope-seg button').forEach(b => b.classList.toggle('on', b.dataset.scope === sc))
   $('#scope-seg').hidden = !live
   $('#scope-chip').hidden = live
-  $('#scope-chip-text').textContent = sc === 'commit' ? `Commit ${$('#diff-commit').value || state.commit.slice(0, 7)}` : sc === 'range' ? 'Comparing' : ''
+  $('#scope-chip-text').textContent = scopeChipLabel()
+  $('#scope-chip').title = sc === 'range' ? `${$('#diff-from').value.trim()}${state.rangeDots === '...' ? '...' : '..'}${$('#diff-to').value.trim()}` : scopeChipLabel()
+  const back = state.fromLog ? 'Back to the log (Esc)' : 'Back to working-tree changes (Esc)'
+  $('#scope-chip-x').title = back
+  $('#scope-chip-x').setAttribute('aria-label', back)
   $('#range-inputs').hidden = sc !== 'range'
   $('#diff-commit').hidden = true
   if (scope() !== 'commit') state.commit = ''
@@ -2465,9 +2494,9 @@ function renderGit() {
   $('#staged-count').textContent = staged ? `${staged} staged` : 'Nothing staged'
   renderCommit()
   const tr = s.tracking
-  $('#sum-branch').innerHTML = `${esc(s.branch || '')}${tr && !tr.gone && (tr.ahead || tr.behind) ? ` <span class="track">${tr.behind ? `<span class="in">↓${tr.behind}</span>` : ''}${tr.ahead ? `<span class="out">↑${tr.ahead}</span>` : ''}</span>` : ''}`
+  $('#sum-branch').innerHTML = `${esc(s.branch || '')}${tr && !tr.gone && (tr.ahead || tr.behind) ? ` <span class="track">${tr.behind ? `<span class="in">↓${tr.behind}</span>` : ''}${tr.ahead ? `<span class="out">↑${tr.ahead}</span>` : ''}</span>` : ''}${s.git !== false ? ` <span class="faint">· ${s.fetchedAt ? 'fetched ' + esc(ago(s.fetchedAt)) : 'never fetched'}</span>` : ''}`
   $('#sum-stash').textContent = (s.stashes || []).length || ''
-  const stashHTML = (s.stashes || []).map(x => `<div class="list-row"><span title="${esc(x.subject)}"><b>${esc(x.ref)}</b> ${esc(x.subject)}</span> <button class="btn sm quiet" data-act="show" data-ref="${esc(x.ref)}" title="See what is in this stash">Show</button><button class="btn sm" data-act="apply" data-ref="${esc(x.ref)}">Apply</button><button class="btn sm quiet" data-act="pop" data-ref="${esc(x.ref)}" title="Apply it and drop it">Pop</button><button class="btn sm quiet" data-act="stbranch" data-ref="${esc(x.ref)}" title="Make a branch from this stash">Branch</button><button class="btn sm quiet" data-act="drop" data-ref="${esc(x.ref)}" title="Drop this stash; its changes are only in the reflog afterwards">Drop</button></div>`).join('') || '<div class="list-row muted"><span>No stashes</span></div>'
+  const stashHTML = (s.stashes || []).map(x => `<div class="stash-row"><div class="stash-top"><b>${esc(x.ref)}</b><span class="stash-subj" title="${esc(x.subject)}">${esc(x.subject)}</span></div><div class="stash-acts"><button class="btn sm quiet" data-act="show" data-ref="${esc(x.ref)}" title="See what is in this stash">Show</button><button class="btn sm" data-act="apply" data-ref="${esc(x.ref)}">Apply</button><span class="sp"></span><button class="btn quiet icon sm" data-act="more" data-ref="${esc(x.ref)}" title="More actions for ${esc(x.ref)}" aria-label="More actions for ${esc(x.ref)}">⋯</button></div></div>`).join('') || '<div class="list-row muted"><span>No stashes</span></div>'
   const stashBox = $('#stashes')
   if (stashBox.dataset.html !== stashHTML) { stashBox.dataset.html = stashHTML; stashBox.innerHTML = stashHTML }
   // History and the log reload only when HEAD or a ref moved; "contains" answers go stale at the same moment.
@@ -2516,7 +2545,10 @@ function renderBranches() {
   const inLog = state.mode === 'log' ? $('#log-ref').value : ''
   const local = new Map((s.local || []).map(b => [b.name, b]))
   const match = n => !f || n.toLowerCase().includes(f)
-  const row = (ref, kind, label, depth, extra = '') => `<div class="tnode bref ${ref === inLog ? 'active' : ''} ${kind === 'local' && ref === s.branch ? 'current' : ''}" tabindex="-1" data-k="br:${kind}:${esc(ref)}" data-ref="${esc(ref)}" data-kind="${kind}" style="padding-left:${6 + depth * 14}px" title="${esc(ref)}\nClick to show in the Log"><span class="tw"></span>${kind === 'tag' ? ICONS.tag : ICONS.branch}<span class="nm">${esc(label)}</span>${extra}${copyBtn(ref, 'bcopy')}<button class="bmore" data-more title="Actions" aria-label="Actions for ${esc(ref)}">⋯</button></div>`
+  // Long leaf names keep a middle ellipsis (both ends visible) instead of
+  // truncating the distinctive end away; the full ref stays in the tooltip.
+  const midEllipsis = n => n.length > 30 ? `${n.slice(0, 14)}…${n.slice(-13)}` : n
+  const row = (ref, kind, label, depth, extra = '') => `<div class="tnode bref ${ref === inLog ? 'active' : ''} ${kind === 'local' && ref === s.branch ? 'current' : ''}" tabindex="-1" data-k="br:${kind}:${esc(ref)}" data-ref="${esc(ref)}" data-kind="${kind}" style="padding-left:${6 + depth * 14}px" title="${esc(ref)}\nClick to filter the Log · ⋯ for actions (Checkout is first) · ⌘↵ to check out"><span class="tw"></span>${kind === 'tag' ? ICONS.tag : ICONS.branch}<span class="nm" title="${esc(ref)}">${esc(midEllipsis(label))}</span>${kind === 'local' && ref === s.branch ? '<span class="bcur" title="Current branch">✓</span>' : ''}${extra}${copyBtn(ref, 'bcopy')}<button class="bmore" data-more title="Actions for ${esc(ref)} (Checkout is first)" aria-label="Actions for ${esc(ref)}">⋯</button></div>`
   // Names group into folders by their "/" prefixes, as IntelliJ does ("feat/x" sits under "feat").
   const tree = (key, names, kind, depth) => {
     const render = (node, d) => {
@@ -2607,7 +2639,7 @@ async function runRefAction(ref, kind, what) {
     const name = await ask({ title: 'Name the new tag', ok: 'Create tag', html: `<p class="note">An annotated tag at <b>${esc(ref)}</b>. It stays on this computer until you push it.</p>`, input: { label: 'Tag name', placeholder: 'v1.2.3' } })
     if (name) await gitAction({ action: 'tag:create', from: name, to: kind === 'tag' ? ref + '^{commit}' : ref })
   } else if (what === 'pushtag') {
-    const ok = await ask({ title: `Push tag ${ref}`, kicker: 'publishes', tone: 'danger', ok: 'Push tag', html: `<p>Sends <b>${esc(ref)}</b> to the remote. Others can fetch it at once, and a repository that builds releases from tags will start one. A pushed tag is not meant to be changed or removed afterwards.</p>` })
+    const ok = await ask({ title: `Push tag ${ref}`, tone: 'danger', ok: 'Push tag', html: `<p>Sends <b>${esc(ref)}</b> to the remote. Others can fetch it at once, and a repository that builds releases from tags will start one. A pushed tag is not meant to be changed or removed afterwards.</p>` })
     if (ok) await gitAction({ action: 'push:tag', from: ref })
   } else if (what === 'rename') await G.renameBranch(ref)
   else if (what === 'merge' || what === 'rebase') G.integrate(ref, what)
@@ -2625,7 +2657,7 @@ async function runRefAction(ref, kind, what) {
 // Cherry-pick every commit a branch has that the current one lacks (cur..ref), oldest first.
 async function pickRange(ref) {
   const cur = state.status?.branch
-  const ok = await ask({ title: `Cherry-pick ${ref}`, kicker: 'new commits', ok: 'Cherry-pick', html: `<p>Applies the commits on <b>${esc(ref)}</b> that <b>${esc(cur)}</b> does not have, as new commits on <b>${esc(cur)}</b>.</p>` })
+  const ok = await ask({ title: `Cherry-pick ${ref}`, ok: 'Cherry-pick', html: `<p>Applies the commits on <b>${esc(ref)}</b> that <b>${esc(cur)}</b> does not have, as new commits on <b>${esc(cur)}</b>.</p>` })
   if (ok) gitAction({ action: 'cherry-pick', from: `${cur}..${ref}` })
 }
 
@@ -2859,15 +2891,46 @@ function startWsBar() {
 // a row records the lanes above it (before), below it (after), which lanes end in its node (into),
 // and which lane each parent continues on (out). Lanes are not compacted, so a lane keeps its column.
 // Decorations from %D: "HEAD -> main", "origin/main", "tag: v1", or a bare "HEAD" when detached.
-function refChips(refs) {
+const narrowMQ = matchMedia('(max-width: 700px)')
+function refChips(refs, cap = narrowMQ.matches ? 1 : 2) {
   const local = new Set((state.status?.local || []).map(b => b.name))
-  return (refs || []).map(r => {
-    if (r.startsWith('HEAD -> ')) return `<span class="chip loc head" title="Current branch">${esc(r.slice(8))}</span>`
-    if (r === 'HEAD') return '<span class="chip head" title="Detached HEAD">HEAD</span>'
-    if (r.startsWith('tag: ')) return `<span class="chip tag">${esc(r.slice(5))}</span>`
-    if (r.endsWith('/HEAD')) return ''
-    return `<span class="chip ${local.has(r) ? 'loc' : 'rem'}">${esc(r)}</span>`
-  }).join('')
+  const { shown, extra, all } = capRefs(refs, local, cap)
+  const fullTitle = all.join('\n')
+  const chips = shown.map(i => `<span class="chip ${i.cls}"${i.title ? ` title="${esc(i.title)}"` : ` title="${esc(fullTitle)}"`}>${esc(i.label)}</span>`).join('')
+  return chips + (extra > 0 ? `<span class="chip more" title="${esc(fullTitle)}">+${extra}</span>` : '')
+}
+
+// ---------- log ----------
+// Active-filter summary ("Author: Ada · 12 commits") shared by the log bar
+// line and the status-bar log item. With nothing filtered it is just the
+// count and where it came from ("47 commits · all branches").
+function logFilterParts() {
+  const parts = [], v = id => $(id)?.value.trim() || ''
+  if (v('#log-q')) parts.push(`Search: ${v('#log-q')}`)
+  if ($('#log-ref').value && $('#log-ref').value !== 'all') parts.push(`Ref: ${$('#log-ref').value}`)
+  if (v('#log-author')) parts.push(`Author: ${v('#log-author')}`)
+  if (v('#log-path')) parts.push(`Path: ${v('#log-path')}`)
+  if (v('#log-since')) parts.push(`Since: ${v('#log-since')}`)
+  if (v('#log-until')) parts.push(`Until: ${v('#log-until')}`)
+  if (v('#log-merges') === 'only') parts.push('Merges only')
+  if (v('#log-merges') === 'no') parts.push('No merges')
+  return parts
+}
+
+function updateLogSummary() {
+  const L = state.log
+  const parts = logFilterParts()
+  const count = L.commits.length ? `${L.commits.length}${L.more ? '+' : ''} ${L.commits.length === 1 && !L.more ? 'commit' : 'commits'}` : ''
+  const bar = parts.length ? [...parts, count].filter(Boolean).join(' · ') : count
+  $('#log-summary').textContent = bar
+  $('#log-more-n').textContent = logFilterCount() || ''
+  const cmp = L.compare ? `Comparing ${L.compare.a}…${L.compare.b}` : ''
+  const sel = L.commits.find(c => c.hash === L.sel)
+  const text = [cmp || count, !cmp && !parts.length ? ($('#log-ref').value && $('#log-ref').value !== 'all' ? $('#log-ref').value : 'all branches') : '', sel?.short || ''].filter(Boolean).join(' · ')
+  statusbar.set('log-summary', {
+    text, modes: ['log'], side: 'right', order: 20, priority: 1,
+    title: sel ? `${sel.short} · ${sel.subject}\n${sel.hash}` : (bar || 'Commit history'),
+  })
 }
 
 // ---------- log ----------
@@ -2909,41 +2972,52 @@ async function loadLog(append = false) {
   } catch (e) {
     // A failed next page keeps the commits already shown; only a first page has nothing to keep.
     if (seq === L.seq && append) { L.more = false; renderLog(); setStatus('Could not load more commits: ' + e.message, 'err') }
-    else if (seq === L.seq) $('#log-rows').innerHTML = `<div class="diff-empty">${errCardHTML('Can’t load the log', e.message)}</div>`
+    else if (seq === L.seq) $('#log-rows').innerHTML = `<div class="diff-empty">${errCardHTML('Can’t load the log', e.message)}<button class="btn sm" data-log-retry>Retry</button></div>`
   } finally { if (seq === L.seq) L.loading = false }
 }
 
 function renderLog() {
   const L = state.log, w = graphWidth(L.rows), view = $('#log-rows')
-  $('#log-summary').textContent = L.commits.length ? `${L.commits.length}${L.more ? '+' : ''} ${L.commits.length === 1 && !L.more ? 'commit' : 'commits'}` : ''
+  updateLogSummary()
   if (!L.commits.length && !L.groups) {
     view.innerHTML = '<div class="empty"><b>No commits match</b><span>Clear a filter to see more history.</span></div>'
     $('#log-detail').innerHTML = ''
     L.sel = ''
+    view.setAttribute('aria-activedescendant', '')
+    updateLogSummary()
     if ($('#insp')?.dataset.insp === 'log') renderInspLog()
     return
   }
   const top = view.scrollTop
-  const rowsHTML = (from, to) => L.commits.slice(from, to).map((c, k) => { const i = from + k; return `<div class="lrow ${c.hash === L.sel ? 'sel' : ''}${c.unpushed ? ' unpushed' : ''}" data-hash="${esc(c.hash)}">${graphSVG(L.rows[i], LOG_H, w)}<span class="lsub" title="${esc(c.subject)}">${pushMark(c)}${refChips(c.refs)}<span class="ltext">${esc(c.subject)}</span></span><span class="lauth">${esc(c.author)}</span><span class="ltime" title="${esc(new Date(c.time * 1000).toLocaleString())}">${ago(c.time)}</span></div>` }).join('')
+  const headRow = `<div class="lhead" aria-hidden="true"><span style="width:${w}px" title="${graphOverflow(L.rows) ? 'More than 16 lanes: extra lanes converge on the dashed gutter at the right' : ''}"></span><span>Subject</span><span>Hash</span><span class="lh-auth">Author</span><span class="lh-time">Date</span></div>`
+  const rowLabel = c => [c.subject, c.refs?.length ? `refs ${c.refs.filter(r => !r.endsWith('/HEAD')).join(', ')}` : '', c.short, c.author, ago(c.time)].filter(Boolean).join(', ')
+  const rowsHTML = (from, to) => L.commits.slice(from, to).map((c, k) => { const i = from + k; return `<div class="lrow ${c.hash === L.sel ? 'sel' : ''}${c.unpushed ? ' unpushed' : ''}" role="option" id="log-${CSS.escape(c.hash)}" aria-selected="${c.hash === L.sel}" aria-label="${esc(rowLabel(c))}" data-hash="${esc(c.hash)}">${graphSVG(L.rows[i], LOG_H, w)}<span class="lsub">${pushMark(c)}${refChips(c.refs)}<span class="ltext" title="${esc(c.subject)}">${esc(c.subject)}</span></span><span class="lhash" title="${esc(c.hash)}">${esc(c.short)}</span><span class="lauth">${esc(c.author)}</span><span class="ltime" title="${esc(new Date(c.time * 1000).toLocaleString())}">${ago(c.time)}</span></div>` }).join('')
   const head = g => `<div class="lgroup">${esc(g.title)}<span class="faint">${g.n}${g.more ? '+' : ''} commit${g.n === 1 ? '' : 's'}</span></div>${g.n ? '' : '<div class="lmore faint">Nothing — the other side already has all of it.</div>'}`
-  view.innerHTML = L.groups ? head(L.groups[0]) + rowsHTML(0, L.groups[0].n) + head(L.groups[1]) + rowsHTML(L.groups[0].n)
-    : rowsHTML(0) + (L.more ? '<div class="lmore faint">Loading more…</div>' : '')
+  view.innerHTML = headRow + (L.groups ? head(L.groups[0]) + rowsHTML(0, L.groups[0].n) + head(L.groups[1]) + rowsHTML(L.groups[0].n)
+    : rowsHTML(0) + (L.more ? '<div class="lmore faint">Loading more…</div>' : ''))
   view.scrollTop = top
-  if (L.commits.some(c => c.hash === L.sel)) { paintLogDetail(); loadDetail(L.sel) }
+  const sel = L.commits.find(c => c.hash === L.sel)
+  view.setAttribute('aria-activedescendant', sel ? `log-${sel.hash}` : '')
+  if (sel) { paintLogDetail(); loadDetail(L.sel) }
   else if (L.commits.length) selectLog(L.commits[0].hash)
   else { L.sel = ''; $('#log-detail').innerHTML = '' }
+  updateLogSummary()
   if ($('#insp')?.dataset.insp === 'log') renderInspLog()
 }
 
 function selectLog(hash, scroll = false) {
   state.log.sel = hash
+  document.querySelectorAll('#log-rows .lrow[aria-selected="true"]').forEach(el => el.setAttribute('aria-selected', 'false'))
   $('#log-rows .lrow.sel')?.classList.remove('sel')
   const row = $(`#log-rows .lrow[data-hash="${CSS.escape(hash)}"]`)
   row?.classList.add('sel')
+  row?.setAttribute('aria-selected', 'true')
+  $('#log-rows').setAttribute('aria-activedescendant', row?.id || '')
   if (scroll) row?.scrollIntoView({ block: 'nearest' })
   paintLogDetail()
   $('#log-detail').scrollTop = 0
   loadDetail(hash)
+  updateLogSummary()
   if ($('#insp')?.dataset.insp === 'log') renderInspLog()
 }
 
@@ -2957,7 +3031,7 @@ function paintLogDetail() {
   const c = state.log.commits.find(c => c.hash === state.log.sel)
   const box = $('#log-detail'), hf = box.contains(document.activeElement) && !!document.activeElement?.dataset?.k
   box.innerHTML = c ? `<div class="ld-head"><div class="ld-subject">${esc(c.subject)}</div><button class="btn sm" data-diff title="Show this commit's diff in Review (Esc comes back)">View diff</button></div>
-    <div class="ld-refs">${refChips(c.refs)}</div><div class="ld-body">${detailHTML(c.hash)}</div>` : ''
+    <div class="ld-refs">${refChips(c.refs, 99)}</div><div class="ld-body">${detailHTML(c.hash)}</div>` : ''
   applyCfileTabStop(box, hf)
 }
 
@@ -3063,6 +3137,31 @@ function historyDetailHTML(hash) {
   return `${c ? `<div class="c-subj">${esc(c.subject)}</div>` : ''}${detailHTML(hash)}`
 }
 
+// Whether "Rebase from here…" can succeed for this commit. The History list is
+// HEAD's own ancestry, so a merge in it between the commit and HEAD (or no
+// parent at all) blocks the rebase at once; the plan endpoint then confirms
+// or blocks precisely for commits outside that list (see loadDetail).
+function rebaseBlockReason(hash) {
+  const checked = state.log.rebaseCheck.get(hash)
+  if (checked && checked.key === state.refsKey) return checked.reason
+  const d = state.details.get(hash)
+  if (d && !d.error && !(d.parents || []).length) return 'Root commit: there is no parent to rebase onto'
+  const idx = state.hist.commits.findIndex(c => c.hash === hash)
+  if (idx >= 0 && state.hist.commits.slice(0, idx + 1).some(c => (c.parents || []).length > 1))
+    return 'The range to HEAD contains a merge commit, which interactive rebase would flatten'
+  return ''
+}
+
+const rebaseChecksInFlight = new Set()
+function checkRebasePlan(hash) {
+  const L = state.log, key = state.refsKey
+  if (L.rebaseCheck.get(hash)?.key === key || rebaseChecksInFlight.has(hash)) return
+  rebaseChecksInFlight.add(hash)
+  api('/api/rebase/plan?onto=' + encodeURIComponent(hash + '^'))
+    .then(() => L.rebaseCheck.set(hash, { key, reason: '' }), e => L.rebaseCheck.set(hash, { key, reason: rebaseBlockText(e.message) }))
+    .finally(() => { rebaseChecksInFlight.delete(hash); paintDetail(hash) })
+}
+
 function detailHTML(hash) {
   const d = state.details.get(hash)
   if (!d) return '<div class="faint">Loading…</div>'
@@ -3070,16 +3169,25 @@ function detailHTML(hash) {
   const when = t => `<span title="${esc(new Date(t * 1000).toLocaleString())}">${ago(t)}</span>`
   const by = d.committer && d.committer !== d.author ? ` · committed by ${esc(d.committer)} ${when(d.commitTime)}` : ''
   const parents = d.parents.map(p => `<button class="c-link mono" data-go="${esc(p)}" title="Show parent ${esc(p)}">${esc(p.slice(0, 7))}</button>`).join(' ')
+  const isHead = d.hash === state.status?.head
+  const rbReason = rebaseBlockReason(d.hash)
   return `${d.body ? `<div class="c-body">${esc(d.body)}</div>` : ''}
     <div class="c-line"><span title="${esc(d.authorEmail)}">${esc(d.author)}</span> ${when(d.authorTime)}${by}</div>
-    <div class="c-line mono"><span class="c-hash">${esc(d.hash)}</span><button class="btn quiet sm c-copy" data-copy="${esc(d.hash)}" title="Copy the full commit id">Copy</button></div>
+    <div class="c-line mono c-hashline"><span class="c-hash" title="${esc(d.hash)}">${esc(d.hash)}</span></div>
     ${parents ? `<div class="c-line">${d.parents.length > 1 ? 'Parents' : 'Parent'} ${parents}</div>` : '<div class="c-line faint">Root commit</div>'}
     <div class="c-line c-acts">
-      <button class="btn sm" data-act="reset" ${d.hash === state.status?.head ? 'disabled' : ''} title="${d.hash === state.status?.head ? 'The branch is already at this commit; pick an older one to reset to' : 'Move the current branch back to this commit (soft, mixed or hard)'}">Reset…</button>
-      <button class="btn sm" data-act="revert" title="Add a new commit that undoes this one">Revert</button>
-      <button class="btn sm" data-act="pick" title="Apply this commit's changes on the current branch">Cherry-pick</button>
-      <button class="btn sm" data-act="branch" title="Start a new branch at this commit">New branch…</button>
-      <button class="btn sm quiet" data-act="irebase" title="Reorder, squash, reword or drop the commits from here to HEAD">Rebase from here…</button>
+      <span class="c-actgroup">
+        <button class="btn sm" data-act="pick" title="Apply this commit's changes on the current branch">Cherry-pick</button>
+        <button class="btn sm" data-act="branch" title="Start a new branch at this commit">New branch…</button>
+        <button class="btn sm c-copy" data-copy="${esc(d.hash)}" title="Copy the full commit id">Copy</button>
+      </span>
+      <span class="c-actgroup rewrite"><span class="c-grouplabel">Rewrites history</span>
+        <button class="btn sm quiet" data-act="revert" title="Add a new commit that undoes this one">Revert</button>
+        <button class="btn sm quiet" data-act="reset" ${isHead ? 'disabled' : ''} title="${isHead ? 'The branch is already at this commit; pick an older one to reset to' : 'Move the current branch back to this commit (soft, mixed or hard)'}">Reset…</button>
+        <button class="btn sm quiet" data-act="irebase" ${rbReason ? 'disabled' : ''} title="${esc(rbReason || 'Reorder, squash, reword or drop the commits from here to HEAD')}">Rebase from here…</button>
+      </span>
+      ${isHead ? '<span class="c-why">Branch is already at this commit</span>' : ''}
+      ${rbReason ? `<span class="c-why">${esc(rbReason)}</span>` : ''}
     </div>
     <div class="c-line c-refs">${containsHTML(hash)}</div>
     <div class="c-files-head">${d.files.length} file${d.files.length === 1 ? '' : 's'} changed${d.parents.length > 1 ? ' <span class="faint">vs first parent</span>' : ''}</div>
@@ -4151,7 +4259,7 @@ async function resetHere(hash) {
   const list = p.undone.map(l => `<li class="mono">${esc(l)}</li>`).join('') + (p.count > p.undone.length ? `<li class="faint">and ${p.count - p.undone.length} more</li>` : '')
   const pushed = p.pushed ? `<p class="note">${plural(p.pushed, 'of these commit')} already on the remote, so pushing the branch afterwards needs a force push.</p>` : ''
   const ok = await ask({
-    title: `Move ${p.branch} back to ${hash.slice(0, 7)}?`, kicker: 'Soft reset', tone: 'warn', ok: 'Reset',
+    title: `Move ${p.branch} back to ${hash.slice(0, 7)}?`, tone: 'warn', ok: 'Reset',
     html: `<p>${plural(p.count, 'commit')} will be undone. ${p.count === 1 ? 'Its' : 'Their'} changes stay staged, and the reflog keeps the old tip.</p><ul class="undone">${list}</ul>${pushed}`,
   })
   if (ok) await gitAction({ action: 'reset:soft', from: hash })
@@ -4166,7 +4274,7 @@ async function revertCommit(hash) {
   }
   if (d.parents.length > 1) {
     const n = await ask({
-      title: 'Revert a merge commit', kicker: 'Revert', ok: 'Revert',
+      title: 'Revert a merge commit', ok: 'Revert',
       html: `<p>Choose the parent to keep as the mainline; the changes the merge brought in from the others are undone.</p><ul class="undone">${d.parents.map((p, i) => `<li class="mono">${i + 1} · ${esc(p.slice(0, 7))}${i === 0 ? ' <span class="faint">usually the branch you merged into</span>' : ''}</li>`).join('')}</ul>`,
       input: { label: 'Mainline parent', value: '1' },
     })
@@ -4320,7 +4428,24 @@ $('#history').addEventListener('keydown', e => commitRowKeys(e, r => selectCommi
 $('#insp-log').addEventListener('keydown', e => commitRowKeys(e, r => { if (r.dataset.hash !== state.log.sel) selectLog(r.dataset.hash) }))
 // A click only selects the commit and shows its details, as in History; a click on one of its files opens
 // that file's diff, and Esc comes back to the Log.
-$('#log-rows').addEventListener('click', e => { const r = e.target.closest('.lrow'); if (r) selectLog(r.dataset.hash) })
+$('#log-rows').addEventListener('click', e => {
+  if (e.target.closest('[data-log-retry]')) return loadLog()
+  const r = e.target.closest('.lrow'); if (r) selectLog(r.dataset.hash)
+})
+// On a narrow window the bar is one row (search, ref, Filters); Author and Path move into the Filters row.
+{
+  const mq = matchMedia('(max-width: 700px)')
+  const place = () => {
+    const extra = $('#log-extra'), more = $('#log-more')
+    for (const id of ['#log-author', '#log-path']) {
+      const el = $(id)
+      if (mq.matches) { if (el.parentNode !== extra) extra.insertBefore(el, extra.firstChild) }
+      else if (el.parentNode !== more.parentNode) more.parentNode.insertBefore(el, more)
+    }
+    if (mq.matches) extra.insertBefore($('#log-author'), $('#log-path'))
+  }
+  mq.addEventListener('change', () => { place(); if (state.log.loaded) renderLog() }); place()
+}
 $('#log-rows').addEventListener('scroll', () => {
   const v = $('#log-rows'), L = state.log
   if (L.more && !L.loading && v.scrollTop + v.clientHeight > v.scrollHeight - 600) loadLog(true)
@@ -4330,8 +4455,14 @@ $('#log-more').onclick = () => {
   $('#log-more').setAttribute('aria-expanded', open)
   $('#log-extra').hidden = !open
 }
-$('#log-clear').onclick = () => { for (const id of ['#log-since', '#log-until', '#log-merges']) $(id).value = ''; loadLog() }
-const logFilterCount = () => ['#log-since', '#log-until', '#log-merges'].filter(id => $(id).value).length
+// Clear filters resets every filter the bar and the Filters row hold (search, ref, author, path, dates, merges).
+$('#log-clear').onclick = () => {
+  for (const id of ['#log-q', '#log-author', '#log-path', '#log-since', '#log-until', '#log-merges']) $(id).value = ''
+  $('#log-ref').value = 'all'
+  loadLog(); renderBranches()
+}
+// The badge counts every active filter: search, ref, author, path, dates and merges.
+const logFilterCount = () => ['#log-q', '#log-author', '#log-path', '#log-since', '#log-until', '#log-merges'].filter(id => $(id).value.trim()).length + ($('#log-ref').value && $('#log-ref').value !== 'all' ? 1 : 0)
 let logTimer
 for (const id of ['#log-q', '#log-author', '#log-path', '#log-since', '#log-until', '#log-merges']) $(id).addEventListener('input', () => { clearTimeout(logTimer); logTimer = setTimeout(() => loadLog(), 250) })
 $('#log-ref').onchange = () => { loadLog(); renderBranches() }
@@ -4455,12 +4586,24 @@ document.addEventListener('click', e => {
 const STASH_ACT = new Map([['apply', 'stash:apply'], ['pop', 'stash:pop'], ['drop', 'stash:drop']])
 $('#stashes').addEventListener('click', async e => {
   const b = e.target.closest('button[data-ref]')
-  if (b?.dataset.act === 'show') return G.stashShow(b.dataset.ref)
-  if (b?.dataset.act === 'stbranch') return G.stashBranch(b.dataset.ref)
-  const action = b && STASH_ACT.get(b.dataset.act)
-  if (!action) return
-  if (b.dataset.act === 'drop' && !await ask({ title: 'Drop this stash', kicker: 'discards', tone: 'danger', ok: 'Drop', html: `<p><b>${esc(b.dataset.ref)}</b> is removed. Its changes can only be recovered from the reflog.</p>` })) return
-  gitAction({ action, stashRef: b.dataset.ref })
+  const stashDo = async (act, ref) => {
+    if (act === 'show') return G.stashShow(ref)
+    if (act === 'stbranch') return G.stashBranch(ref)
+    const action = STASH_ACT.get(act)
+    if (!action) return
+    if (act === 'drop' && !await ask({ title: 'Drop this stash', tone: 'danger', ok: 'Drop', html: `<p><b>${esc(ref)}</b> is removed. Its changes can only be recovered from the reflog.</p>` })) return
+    gitAction({ action, stashRef: ref })
+  }
+  if (b?.dataset.act === 'more') {
+    const ref = b.dataset.ref
+    return O.openMenu(b, [
+      { label: 'Pop (apply and drop)', run: () => stashDo('pop', ref) },
+      { label: 'New branch from stash…', run: () => stashDo('stbranch', ref) },
+      { sep: true },
+      { label: 'Drop…', danger: true, run: () => stashDo('drop', ref) },
+    ], { align: 'end', label: `Actions for ${ref}` })
+  }
+  if (b) stashDo(b.dataset.act, b.dataset.ref)
 })
 
 $('#editor').addEventListener('input', () => {
@@ -4757,10 +4900,10 @@ async function forcePush(lease) {
   if (!upstream()) return setStatus('Force push needs a branch with an upstream; Publish it first', 'err')
   const behind = t.behind ? `<p class="note">${plural(t.behind, 'commit')} on ${esc(t.upstream)} ${t.behind === 1 ? 'is' : 'are'} not in your branch (as of the last fetch) and will be lost.</p>` : ''
   const ok = await ask(lease ? {
-    title: `Force push ${t.name} to ${t.upstream}?`, kicker: 'Force with lease', tone: 'warn', ok: 'Force push',
+    title: `Force push ${t.name} to ${t.upstream}?`, tone: 'warn', ok: 'Force push',
     html: `<p>${esc(t.upstream)} is replaced with your branch. Git refuses if anyone pushed to it since your last fetch, so their commits are not lost by surprise.</p>${behind}`,
   } : {
-    title: `Force push ${t.name} to ${t.upstream}?`, kicker: 'No lease', tone: 'danger', ok: 'Force push',
+    title: `Force push ${t.name} to ${t.upstream}?`, tone: 'danger', ok: 'Force push',
     html: `<p>${esc(t.upstream)} is replaced with your branch <strong>without checking</strong> what is there. Commits pushed by others since your last fetch are lost from the remote.</p>${behind}<p class="note">Prefer force with lease unless you know the remote is yours alone.</p>`,
   })
   if (ok) await gitAction({ action: lease ? 'push:lease' : 'push:force' }, $('#push'))
@@ -4785,7 +4928,7 @@ $('#file-filter').oninput = () => { renderQueue(); renderTree(); renderBranches(
 $('#diff-scope').onchange = () => { syncScopeInputs(); $('#diff').scrollTop = 0; loadDiff() }
 const setScope = v => { $('#diff-scope').value = v; $('#diff-scope').dispatchEvent(new Event('change')) }
 $('#scope-seg').addEventListener('click', e => { const b = e.target.closest('[data-scope]'); if (b && b.dataset.scope !== scope()) setScope(b.dataset.scope) })
-$('#scope-chip-x').onclick = () => { state.fromLog = false; setScope('head') }
+$('#scope-chip-x').onclick = exitScoped
 $('#ignore-ws').onchange = loadDiff
 let filterTimer
 function syncDiffFilter() {
@@ -4920,8 +5063,9 @@ document.addEventListener('keydown', e => {
     $('#tree-toggle').focus()
     return
   }
+  // One exit from a scoped review (a commit or a range): Esc and the chip's × both go back to where it was opened from.
+  if (e.key === 'Escape' && state.mode === 'diff' && ['commit', 'range'].includes(scope()) && !typing(e) && !helpOpen()) { e.preventDefault(); exitScoped(); return }
   if (e.key === 'Escape' && gitOpen() && !$('.desk').classList.contains('pinned') && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
-  if (e.key === 'Escape' && state.mode === 'diff' && state.fromLog && !typing(e) && !helpOpen()) { e.preventDefault(); setMode('log'); return }
   if (e.key === 'Escape') {
     const inRepo = !!e.target.closest?.('#repo-pop')
     toggleThemes(false); toggleRepoPop(false)

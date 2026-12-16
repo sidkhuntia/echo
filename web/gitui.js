@@ -34,23 +34,8 @@ export function fillTemplate() {
   if (template && !box.value.trim()) { box.value = template; meter() }
 }
 
-// showOutput keeps what the last Git command printed: a hook's complaint or a push's progress is
-// not something a one-line status can hold.
-export function showOutput(action, text, ok) {
-  let wrap = c().$('#git-out-wrap')
-  if (!wrap) {
-    wrap = document.createElement('details')
-    wrap.id = 'git-out-wrap'
-    wrap.className = 'git-out'
-    c().$('#commit-hint').after(wrap)
-  }
-  text = String(text || '').trim()
-  if (!text || (ok && !text.includes('\n') && action !== 'commit')) { wrap.hidden = true; return }
-  wrap.hidden = false
-  wrap.classList.toggle('err', !ok)
-  wrap.open = !ok
-  wrap.innerHTML = `<summary>git ${c().esc(action)}${ok ? ' output' : ' failed'}</summary><pre>${c().esc(text)}</pre>`
-}
+// Git output no longer parks in the commit dock: failures go to the sticky
+// error toast (see feedback notes), so there is nothing to mount here.
 
 // ---------- merge and rebase ----------
 // One dialog for both: pick the branch to bring in, choose Merge or Rebase, read what will happen
@@ -63,7 +48,7 @@ export function integrate(from, method = 'merge') {
   if (!from || from === cur) from = names.find(b => /^(origin\/)?(main|master|develop)$/.test(b)) || names[0]
   let rel = null, seq = 0
   const m = openModal({
-    title: 'Bring changes into ' + cur, kicker: 'merge or rebase',
+    title: 'Bring changes into ' + cur,
     body: `<div class="im">
       <label class="im-row">From <select class="field" data-im="from">${names.map(b => `<option ${b === from ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select><span class="faint">into <b>${esc(cur)}</b>, the branch you are on</span></label>
       <div class="seg" data-im="method" role="tablist"><button data-m="merge" role="tab">Merge</button><button data-m="rebase" role="tab">Rebase</button></div>
@@ -126,7 +111,7 @@ export async function deleteBranch(name) {
   let list = []
   try { list = await c().api('/api/branch/unmerged?name=' + encodeURIComponent(name)) } catch {}
   openModal({
-    title: `Force delete ${name}?`, kicker: 'loses commits',
+    title: `Force delete ${name}?`,
     body: `<p class="say">${list.length ? `These ${list.length === 1 ? 'commit is' : 'commits are'} only on <b>${c().esc(name)}</b> and would become hard to find (the reflog keeps them for a while).` : `Git says ${c().esc(name)} is not fully merged.`}</p>
       <ul class="undone">${list.slice(0, 20).map(x => `<li class="mono">${c().esc(x.short)} ${c().esc(x.subject)}</li>`).join('')}${list.length > 20 ? `<li class="faint">and ${list.length >= 50 ? 'at least ' : ''}${list.length - 20} more</li>` : ''}</ul>`,
     actions: [{ label: 'Cancel' }, { label: 'Force delete', danger: true, primary: true, run: () => c().gitAction({ action: 'branch:delete:force', from: name }) }],
@@ -140,7 +125,7 @@ export async function renameBranch(name) {
 
 export async function deleteRemoteBranch(ref) {
   const i = ref.indexOf('/'), remote = ref.slice(0, i), name = ref.slice(i + 1)
-  const ok = await c().ask({ title: `Delete ${name} on ${remote}`, kicker: 'remote', tone: 'danger', ok: 'Delete on remote', html: `<p>This runs <code>git push ${c().esc(remote)} --delete ${c().esc(name)}</code>. Anyone with that branch checked out loses their upstream.</p>` })
+  const ok = await c().ask({ title: `Delete ${name} on ${remote}`, tone: 'danger', ok: 'Delete on remote', html: `<p>This runs <code>git push ${c().esc(remote)} --delete ${c().esc(name)}</code>. Anyone with that branch checked out loses their upstream.</p>` })
   if (ok) await c().gitAction({ action: 'branch:delete:remote', remote, from: name })
 }
 
@@ -151,22 +136,46 @@ export async function newBranchAt(hash) {
 }
 
 export async function cherryPick(hash) {
-  const ok = await c().ask({ title: `Cherry-pick ${hash.slice(0, 7)}`, kicker: 'new commit', ok: 'Cherry-pick', html: `<p>Applies this commit's changes on top of <b>${c().esc(c().state.status?.branch || 'HEAD')}</b> as a new commit. If it conflicts, you resolve and continue.</p>` })
+  const ok = await c().ask({ title: `Cherry-pick ${hash.slice(0, 7)}`, ok: 'Cherry-pick', html: `<p>Applies this commit's changes on top of <b>${c().esc(c().state.status?.branch || 'HEAD')}</b> as a new commit. If it conflicts, you resolve and continue.</p>` })
   if (ok) await c().gitAction({ action: 'cherry-pick', from: hash })
 }
 
-// resetChoice offers the three kinds of reset in plain words; soft keeps its own preview dialog.
-export function resetChoice(hash, soft) {
-  openModal({
-    title: `Reset ${c().state.status?.branch || 'the branch'} to ${hash.slice(0, 7)}`, kicker: 'moves the branch',
-    body: `<div class="set-sec"><label class="check"><input type="radio" name="rm" value="soft" checked> <b>Soft</b> <span class="faint">undone commits' changes stay staged</span></label>
+// resetChoice offers the three kinds of reset in plain words, with the same
+// preview the soft reset shows: which commits are undone, how many are already
+// pushed (so a force push will be needed), and what happens to the changes
+// for the kind picked. Soft then delegates to its own confirming dialog.
+const RESET_SAY = {
+  soft: 'Their changes stay staged.',
+  mixed: 'Their changes stay in the working tree, unstaged.',
+  hard: 'Uncommitted changes are thrown away too. A snapshot is kept first, so ⌘⇧P → Restore the last discard brings them back.',
+}
+export async function resetChoice(hash, soft) {
+  const { esc, api, plural } = c()
+  let p = null, previewErr = ''
+  try { p = await api('/api/reset/preview?hash=' + encodeURIComponent(hash)) } catch (e) { previewErr = e.message }
+  const previewFor = kind => {
+    const say = RESET_SAY[kind] || ''
+    if (!p) return `<p>${esc(say)}</p><p class="faint">Preview unavailable: ${esc(previewErr)}</p>`
+    const list = p.undone.map(l => `<li class="mono">${esc(l)}</li>`).join('') + (p.count > p.undone.length ? `<li class="faint">and ${p.count - p.undone.length} more</li>` : '')
+    const pushed = p.pushed ? `<p class="note">${plural(p.pushed, 'of these commit')} already on the remote, so pushing the branch afterwards needs a force push.</p>` : ''
+    return `<p>${plural(p.count, 'commit')} will be undone. ${esc(say)} The reflog keeps the old tip.</p>${list ? `<ul class="undone">${list}</ul>` : ''}${pushed}`
+  }
+  const body = `<div class="set-sec"><label class="check"><input type="radio" name="rm" value="soft" checked> <b>Soft</b> <span class="faint">undone commits' changes stay staged</span></label>
       <label class="check"><input type="radio" name="rm" value="mixed"> <b>Mixed</b> <span class="faint">changes stay in the working tree, unstaged</span></label>
-      <label class="check"><input type="radio" name="rm" value="hard"> <b>Hard</b> <span class="faint">throws away uncommitted work too — a snapshot is kept, and ⌘⇧P → Restore the last discard brings it back</span></label></div>`,
+      <label class="check"><input type="radio" name="rm" value="hard"> <b>Hard</b> <span class="faint">throws away uncommitted work too — a snapshot is kept, and ⌘⇧P → Restore the last discard brings it back</span></label></div>
+    <div class="reset-preview" data-reset-preview aria-live="polite">${previewFor('soft')}</div>`
+  const m = openModal({
+    title: `Reset ${c().state.status?.branch || 'the branch'} to ${hash.slice(0, 7)}`,
+    body,
     actions: [{ label: 'Cancel' }, { label: 'Reset', primary: true, run: async mod => {
       const v = mod.el.querySelector('input[name=rm]:checked').value
       if (v === 'soft') { mod.close(); await soft(hash); return }
       await c().gitAction({ action: 'reset:' + v, from: hash })
     } }],
+  })
+  m.el.addEventListener('change', e => {
+    if (!e.target.matches('input[name=rm]')) return
+    m.el.querySelector('[data-reset-preview]').innerHTML = previewFor(e.target.value)
   })
 }
 
@@ -200,8 +209,8 @@ export async function commitMenu(hash, subject, x, y, handlers) {
     { label: 'Checkout (detached)', run: () => c().gitAction({ action: 'branch:detach', from: hash }) },
     { label: 'Cherry-pick…', run: () => cherryPick(hash) },
     { label: 'Revert…', run: () => handlers.revert() },
-    { label: 'Reset branch here…', disabled: handlers.isHead, run: () => resetChoice(hash, handlers.soft) },
-    { label: 'Rebase interactively from here…', run: () => handlers.irebase() },
+    { label: 'Reset branch here…', disabled: handlers.isHead, title: handlers.isHead ? 'The branch is already at this commit' : '', run: () => resetChoice(hash, handlers.soft) },
+    { label: 'Rebase interactively from here…', disabled: !!handlers.irebaseReason, title: handlers.irebaseReason || '', run: () => handlers.irebase() },
     { sep: true },
     { label: 'Compare with HEAD…', run: () => handlers.compare() },
   ], x, y, hash.slice(0, 7))
