@@ -91,6 +91,23 @@ test('Ink and Paper: accent, primary, brand, and the diff colours read as text',
   }
 })
 
+test('every theme defines its own --primary/--primary-fg at 4.5:1, and --syn-keyword departs from the accent in echo', () => {
+  assert.equal(Object.keys(parsed).length, 32)
+  for (const [name, t] of Object.entries(parsed)) {
+    assert.ok(t.primary, `${name} lacks --primary`)
+    assert.ok(t['primary-fg'], `${name} lacks --primary-fg`)
+    assert.ok(contrast(t['primary-fg'], t.primary) >= 4.5, `${name}: --primary-fg on --primary is ${contrast(t['primary-fg'], t.primary).toFixed(2)}:1`)
+    assert.ok(t['syn-keyword'], `${name} lacks --syn-keyword`)
+  }
+  for (const name of ['echo-ink', 'echo-paper']) {
+    const t = parsed[name]
+    assert.notDeepEqual(t['syn-keyword'], t.accent, `${name}: --syn-keyword must differ from the blue focus accent`)
+    assert.ok(contrast(t['syn-keyword'], t.sunk) >= 4.5, `${name}: --syn-keyword on the canvas is ${contrast(t['syn-keyword'], t.sunk).toFixed(2)}:1`)
+    const chrome = mix(t.fg, 0.055, t.sunk)
+    assert.ok(contrast(t.faint, chrome) >= 3, `${name}: --faint chevrons on chrome are ${contrast(t.faint, chrome).toFixed(2)}:1`)
+  }
+})
+
 test('type scale uses only --fs-1, --fs-2, --fs-3 and --ed-fs across all stylesheets', () => {
   for (const name of sheets) {
     const css = readFileSync(new URL('./' + name, import.meta.url), 'utf8')

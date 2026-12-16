@@ -34,24 +34,24 @@
   .tab { max-width: 160px; }
 }
 @media (pointer: coarse) {
-  .btn, .btn.sm, .btn.icon, .btn.icon.xs { min-height: 40px; }
-  .btn.icon, .btn.icon.xs { min-width: 40px; }
-  .seg button { height: 40px; }
-  .hbtn { height: 40px; padding: 0 var(--sp-3); }
-  .hbtn.icon { width: 40px; }
-  .qrow { height: 40px; }
-  .tnode { height: 40px; }
-  .lrow { height: 40px; }
+  .btn, .btn.sm, .btn.icon, .btn.icon.xs { min-height: var(--h-md); }
+  .btn.icon, .btn.icon.xs { min-width: var(--h-md); }
+  .seg button { height: var(--h-sm); }
+  .hbtn { height: var(--h-sm); padding: 0 var(--sp-3); }
+  .hbtn.icon { width: var(--h-sm); }
+  .qrow { height: var(--row-h); }
+  .tnode { height: var(--row-h); }
+  .lrow { height: var(--row-h); }
   .pitem { height: 44px; }
   .menu-item, .th { min-height: 40px; }
-  .tab { height: 40px; }
+  .tab { height: var(--h-md); }
   .tab .x { width: 32px; height: 32px; }
   .srow, .rp-stop, .ws-home { height: 40px; }
-  .seg button, .rail-switch button, .insp-switch button { min-width: 40px; min-height: 40px; }
+  .seg button, .rail-switch button, .insp-switch button { min-width: var(--h-sm); min-height: var(--h-sm); }
   .rail-switch, .insp-switch { gap: var(--sp-2); }
-  .titlebar { height: 52px; }
-  .hunk-head { min-height: 48px; }
-  .dfile-head { min-height: 48px; }
-  .toggle, .check { min-height: 40px; }
+  .titlebar { height: var(--bar-h); }
+  .hunk-head { min-height: var(--bar-h); }
+  .dfile-head { min-height: var(--bar-h); }
+  .toggle, .check { min-height: var(--h-sm); }
   .list, .insp, .diff-view, .log-rows, .log-detail, .palette-list, .dialog-files, .set-body, .xmodal-body, .code-view, .editor { scrollbar-gutter: auto; }
 }

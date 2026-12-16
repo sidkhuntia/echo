@@ -70,7 +70,7 @@
   .titlebar .mode-switch button { padding: 0 var(--sp-2); }
 
   /* Mobile review toolbar: scope on the left, filter toggle + view options on the right. */
-  .desk .toolbar { overflow-x: visible; height: auto; min-height: 40px; padding: var(--sp-1) var(--sp-2); }
+  .desk .toolbar { overflow-x: visible; height: auto; min-height: var(--bar-h); padding: var(--sp-1) var(--sp-2); }
   .desk #diff-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
   .desk #diff-summary { display: none; }
   .desk .diff-filter-toggle { display: inline-flex; margin-left: auto; }
@@ -86,12 +86,12 @@
   .titlebar .logo svg { width: 20px; height: 20px; }
   .titlebar .repo { max-width: 82px; }
   .titlebar .mode-switch { gap: var(--sp-0); }
-  .titlebar .mode-switch button { padding: 0 6px; }
+  .titlebar .mode-switch button { padding: 0 var(--sp-2); }
   .titlebar #git-toggle { display: none; }
 }
 
 /* Match the virtual spacers and the commit graph's SVG view box. */
-#tree { --tree-row: 28px; }
+#tree { --tree-row: var(--row-h); }
 #tree .tnode { height: var(--tree-row); }
 @media (pointer: coarse), (max-width: 520px) {
   #tree { --tree-row: 40px; }
@@ -110,7 +110,7 @@
 @container review (max-width: 680px) {
   .desk .toolbar:has(#diff-bar:not([hidden])) {
     height: auto;
-    min-height: 40px;
+    min-height: var(--bar-h);
     padding-block: var(--sp-1);
   }
   .desk #diff-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
@@ -125,7 +125,7 @@
 
 /* Log filters wrap instead of scrolling sideways when the review pane is narrow. */
 @container review (max-width: 680px) {
-  .desk .toolbar:has(#log-bar:not([hidden])) { height: auto; min-height: 40px; padding-block: var(--sp-1); overflow-x: visible; }
+  .desk .toolbar:has(#log-bar:not([hidden])) { height: auto; min-height: var(--bar-h); padding-block: var(--sp-1); overflow-x: visible; }
   .desk #log-bar { flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
   .desk #log-bar .log-q { flex: 1 1 100%; max-width: none; }
   .desk #log-bar .log-f { flex: 1 1 96px; width: auto; }
@@ -140,6 +140,6 @@
   background: var(--canvas); color: var(--fg); font: var(--fs-1) var(--mono);
   white-space: nowrap; overflow: hidden; border-radius: var(--r-sm);
 }
-.theme-sample i { font-style: normal; padding: 0 3px; border-radius: var(--r-xs); color: var(--del); background: var(--del-soft); }
+.theme-sample i { font-style: normal; padding: 0 var(--sp-1); border-radius: var(--r-xs); color: var(--del); background: var(--del-soft); }
 .theme-sample i + i { color: var(--add); background: var(--add-soft); }
-.theme-sample b { color: var(--accent); font-weight: 500; }
+.theme-sample b { color: var(--accent); font-weight: var(--fw-medium); }
