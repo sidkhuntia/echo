@@ -144,3 +144,8 @@ test('no side-stripe accents and no transition: all', () => {
 test('motion honours prefers-reduced-motion', () => {
   assert.match(style, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*animation: none !important; transition: none !important/)
 })
+
+test('the amber app mark stays the brand in every theme (§27)', () => {
+  // Themes without their own --brand inherit it from :root, so the fallback block must carry it.
+  assert.match(themes, /:root \{[^}]*--brand:#e89b3c;[^}]*--on-brand:/)
+})
