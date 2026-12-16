@@ -103,8 +103,13 @@ test('every theme defines its own --primary/--primary-fg at 4.5:1, and --syn-key
     const t = parsed[name]
     assert.notDeepEqual(t['syn-keyword'], t.accent, `${name}: --syn-keyword must differ from the blue focus accent`)
     assert.ok(contrast(t['syn-keyword'], t.sunk) >= 4.5, `${name}: --syn-keyword on the canvas is ${contrast(t['syn-keyword'], t.sunk).toFixed(2)}:1`)
+  }
+  // Chevrons, disclosure triangles and separators use --faint on the chrome: non-text UI needs 3:1 in every theme,
+  // but faint must stay quieter than --muted text so the hierarchy holds.
+  for (const [name, t] of Object.entries(parsed)) {
     const chrome = mix(t.fg, 0.055, t.sunk)
     assert.ok(contrast(t.faint, chrome) >= 3, `${name}: --faint chevrons on chrome are ${contrast(t.faint, chrome).toFixed(2)}:1`)
+    assert.ok(contrast(t.faint, chrome) <= contrast(t.muted, chrome) + 0.01, `${name}: --faint is louder than --muted`)
   }
 })
 
