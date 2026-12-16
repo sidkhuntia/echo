@@ -349,13 +349,9 @@ export function openSetup() {
   document.querySelector('#settings .set-nav [data-pane="languages"]')?.click()
 }
 
-// setupStatus is an error on the status line that opens the setup page when clicked.
+// setupStatus is an error toast with a button that opens the setup page.
 function setupStatus(msg) {
-  ctx.setStatus(msg, 'err')
-  const s = ctx.$('#status')
-  if (!s) return
-  s.classList.add('lsp-link')
-  s.title = `${msg}\nClick to open Settings → Languages`
+  ctx.notify({ kind: 'error', title: msg, action: { label: 'Open language setup', run: openSetup } })
 }
 
 function setNotice(tone, text) {

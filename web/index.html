@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="/review.css">
 <link rel="stylesheet" href="/log.css">
 <link rel="stylesheet" href="/overlays.css">
+<link rel="stylesheet" href="/feedback.css">
 <link rel="stylesheet" href="/workspace.css">
 <link rel="stylesheet" href="/responsive.css">
 <link rel="stylesheet" href="/compact.css">
@@ -206,6 +207,7 @@
         <button id="save" class="btn primary" hidden disabled>Save <kbd>⌘S</kbd></button>
       </div>
     </div>
+    <div id="banners" class="fb-banners" hidden></div>
     <div id="log-extra" class="filterbar" hidden>
       <label class="faint">Since <input id="log-since" class="field" type="date" aria-label="Since"></label>
       <label class="faint">Until <input id="log-until" class="field" type="date" aria-label="Until"></label>
@@ -317,10 +319,8 @@
 </main>
 
 <footer class="statusbar">
-  <span class="live"></span>
-  <span id="status" role="status" aria-live="polite"></span>
-  <span id="pos" class="pos"></span>
-  <span id="vim-mode-badge" class="vim-badge" hidden></span>
+  <div class="sb-left"><span id="status" role="status" aria-live="polite" data-sb-anchor></span></div>
+  <div class="sb-right"><span id="vim-mode-badge" class="vim-badge" hidden data-sb-anchor></span></div>
   <input id="vim-cmd" class="vim-cmd" placeholder=":" hidden autocomplete="off" spellcheck="false" aria-label="Editor command">
   <span class="console-help"><span><kbd>j</kbd><kbd>k</kbd> hunk</span><span><kbd>n</kbd><kbd>p</kbd> file</span><span><kbd>s</kbd> stage</span><span><kbd>e</kbd> edit</span><span><kbd>⌘J</kbd> Git</span><span><kbd>?</kbd> keys</span></span>
 </footer>
@@ -333,7 +333,6 @@
 <div id="xmenu" class="menu" role="menu" hidden></div>
 <div id="xmodal" class="modal" hidden></div>
 
-<div id="toast" class="toast" role="status" hidden></div>
 <div id="dialog" class="modal dialog" hidden>
   <form class="modal-card dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" method="dialog">
     <div class="dialog-head"><h3 id="dialog-title"></h3><span id="dialog-kicker" class="dialog-tag"></span></div>

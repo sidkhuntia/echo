@@ -26,6 +26,10 @@ import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H } from './gra
 import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
 import * as TD from './tabdrag.js'
 import * as MC from './multicursor.js'
+import { notify } from './notify.js'
+import { statusbar } from './statusbar.js'
+import { banner } from './banner.js'
+import { describeDone, failTitle, progressLabel } from './gitmsg.js'
 
 const $ = s => document.querySelector(s)
 const state = {
@@ -59,6 +63,7 @@ const state = {
   closed: [], recent: (() => { try { return JSON.parse(localStorage.getItem(storeKey('echo:recent'))) || [] } catch { return [] } })(),
   search: { opts: { case: false, word: false, regex: false }, ran: null, res: null, err: '', ctl: null, timer: 0, closed: new Set(), focusKey: '' },
 }
+statusbar.setMode(state.mode)
 const mod = e => e.metaKey || e.ctrlKey
 const typing = e => e.target.closest?.('input, textarea, select')
 // Scopes that follow the working tree and index, so they reload on every status change.
@@ -83,24 +88,22 @@ const fullPath = p => `${dirname(p) ? `<i>${esc(dirname(p))}/</i>` : ''}${esc(ba
 const scope = () => $('#diff-scope').value
 const activeTab = () => state.tabs[state.active]
 
-// A message stays for a few seconds and then goes, so the corner is quiet when nothing is happening.
-// A sticky one (the lost connection) stays until clearStatus() says it is over.
-let statusTimer = 0, statusSticky = false
-function setStatus(msg, kind = '', sticky = false) {
+// setStatus is the one call site for feedback. Errors become a sticky toast whose first line is the title
+// and whose remaining lines (git's own output) are the detail; anything else is a short note in the status
+// bar's corner that goes after 4s. Completions of git actions toast from gitAction, not from here.
+let statusTimer = 0
+function setStatus(msg, kind = '') {
   const text = String(msg ?? '').trim()
+  if (kind === 'err' && text) {
+    const [title, ...rest] = text.split('\n').filter(l => l.trim())
+    return notify({ kind: 'error', title, detail: rest.join('\n') })
+  }
   const s = $('#status')
   clearTimeout(statusTimer)
-  statusSticky = sticky
-  s.textContent = text.split('\n').find(l => l.trim()) || 'done'
+  s.textContent = text.split('\n').find(l => l.trim()) || ''
   s.title = text
   s.className = kind
-  if (!sticky && text) statusTimer = setTimeout(() => { s.textContent = ''; s.title = ''; s.className = '' }, kind === 'err' ? 8000 : 4000)
-}
-function clearStatus() {
-  if (!statusSticky) return
-  statusSticky = false
-  const s = $('#status')
-  s.textContent = ''; s.title = ''; s.className = ''
+  if (text) statusTimer = setTimeout(() => { s.textContent = ''; s.title = ''; s.className = '' }, 4000)
 }
 
 const ICON_UNDO = '<svg class="i" viewBox="0 0 16 16"><path d="M5.5 3.5 3 6l2.5 2.5"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H7"/></svg>'
@@ -700,9 +703,9 @@ function guessStaged(paths, to) {
   renderQueue(); renderGit()
   state.diffFiles.forEach((f, i) => { if (paths.includes(f.path)) rerenderFile(i) })
 }
-const stage = paths => { if (!paths.length) return; guessStaged(paths, 'staged'); return gitAction({ action: 'add', paths }) }
+const stage = (paths, button, key) => { if (!paths.length) return; guessStaged(paths, 'staged'); return gitAction({ action: 'add', paths }, button, { key }) }
 // Staging a merge file marks it resolved, so files that still hold conflict markers ask first (as the editor's Mark resolved does).
-async function stageMerge(paths) {
+async function stageMerge(paths, button) {
   const left = []
   for (const p of paths) {
     try {
@@ -716,9 +719,9 @@ async function stageMerge(paths) {
       html: `<p>${left.length === 1 ? `<b>${esc(left[0])}</b> still holds` : `${plural(left.length, 'file')} still hold`} conflict markers. Staging marks ${left.length === 1 ? 'it' : 'them'} resolved, and the markers will be committed as text.</p>` })
     if (!ok) return
   }
-  return stage(paths)
+  return stage(paths, button, 'stage-all')
 }
-const stageIn = (sec, paths) => sec === 'merge' ? stageMerge(paths) : stage(paths)
+const stageIn = (sec, paths, button) => sec === 'merge' ? stageMerge(paths, button) : stage(paths, button, 'stage-all')
 const unstage = paths => { if (!paths.length) return; guessStaged(paths, 'work'); return gitAction({ action: 'unstage', paths }) }
 // Taking a whole file's side throws away the other side, so it asks first.
 // The server snapshots before resolving, and delete conflicts resolve to
@@ -1106,7 +1109,8 @@ async function goHunk(i, hi) {
 
 function renderPos() {
   const f = state.mode === 'diff' && state.diffFiles[state.current]
-  $('#pos').innerHTML = f ? `file <b>${state.current + 1}</b>/${state.diffFiles.length}${state.hunk >= 0 ? ` · hunk <b>${state.hunk + 1}</b>/${f.hunks.length}` : ''}` : ''
+  if (f) statusbar.set('review-pos', { text: `file ${state.current + 1}/${state.diffFiles.length}${state.hunk >= 0 ? ` · hunk ${state.hunk + 1}/${f.hunks.length}` : ''}`, title: 'Current file and hunk', side: 'right', order: 10, modes: ['diff'], priority: 1 })
+  else statusbar.clear('review-pos')
 }
 
 function rerenderFile(i) {
@@ -2347,6 +2351,7 @@ function setMode(m) {
   const was = state.mode
   if (was === 'diff' && m !== 'diff') { state.diffScroll = $('#diff').scrollTop; state.diffPos = diffPos() }
   state.mode = m
+  statusbar.setMode(m)
   document.querySelectorAll('.mode-switch button').forEach(b => b.classList.toggle('on', b.dataset.mode === m))
   $('#diff-bar').hidden = m !== 'diff'
   $('#log-extra').hidden = m !== 'log' || $('#log-more').getAttribute('aria-expanded') !== 'true'
@@ -2436,7 +2441,7 @@ function toggleCommitMenu(open) {
 // again (or a message typed first) rewrites the commit with what the box holds and whatever is staged.
 async function amend() {
   const box = $('#commit-message')
-  if (box.value.trim() && !G.isTemplate(box.value)) { return gitAction({ action: 'amend', message: box.value, ...G.commitOpts() }) }
+  if (box.value.trim() && !G.isTemplate(box.value)) { return gitAction({ action: 'amend', message: box.value, ...G.commitOpts() }, $('#commit')) }
   const head = state.status?.head
   if (!head) return setStatus('There is no commit to amend yet', 'err')
   try {
@@ -2467,7 +2472,7 @@ async function doCommit(all) {
   if (state.amending) return amend()
   const message = $('#commit-message').value
   if (!message.trim()) { setStatus('Write a commit message first', 'err'); $('#commit-message').focus(); return }
-  if (!all) return gitAction({ action: 'commit', message, ...G.commitOpts() })
+  if (!all) return gitAction({ action: 'commit', message, ...G.commitOpts() }, $('#commit'))
   const t = changeTally()
   if (t.conflicts) return setStatus('Resolve the merge conflicts before staging everything', 'err')
   if (!t.staged.length && !t.unstaged.length) return setStatus('Nothing to commit')
@@ -2479,7 +2484,7 @@ async function doCommit(all) {
       + `<div class="dialog-quote">${esc(message.trim())}</div>`
       + `<div class="slip-total"><span>${t.staged.length} already staged · ${t.unstaged.length} to stage</span><span>${fresh ? `${fresh} untracked` : ''}</span></div>`,
   })
-  if (ok) gitAction({ action: 'commit:all', message, ...G.commitOpts() })
+  if (ok) gitAction({ action: 'commit:all', message, ...G.commitOpts() }, $('#commit'))
 }
 
 // ---------- ledger ----------
@@ -3411,60 +3416,63 @@ function renderHistoryCurrent() {
   document.querySelectorAll('.commit-row').forEach(r => r.classList.toggle('current', r.dataset.hash === state.commit))
 }
 
-// A short-lived card with a link: the link is shown, copyable, and opens in a new tab. Hovering keeps it.
-let toastTimer = 0
-function showToast(title, link) {
-  const t = $('#toast')
-  // The link comes from Git's push output; only http(s) may become an href or a window.open target.
-  const safe = /^https?:\/\//i.test(String(link || ''))
-  const url = safe ? `<a class="toast-url" href="${esc(link)}" target="_blank" rel="noopener" title="${esc(link)}">${esc(link)}</a>` : ''
-  t.innerHTML = `<div class="toast-body"><b>${esc(title)}</b>${url}</div>`
-    + (safe ? `<button class="btn quiet sm" data-toast="copy" title="Copy the pull request URL">Copy</button>`
-    + `<button class="btn quiet icon" data-toast="open" title="Open in a new tab"><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></button>` : '')
-    + `<button class="btn quiet icon" data-toast="close" title="Dismiss">✕</button>`
-  t.dataset.link = safe ? link : ''
-  t.hidden = false
-  const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true }, 12000) }
-  t.onmouseenter = () => clearTimeout(toastTimer)
-  t.onmouseleave = arm
-  t.onfocusin = () => clearTimeout(toastTimer)
-  t.onfocusout = e => { if (!t.contains(e.relatedTarget)) arm() }
-  arm()
+// run() is the one in-flight guard. While fn runs the trigger button is busy (spinner, aria-busy, disabled)
+// and the status bar shows `label` with a spinner. `key` rejects a second run with the same key (a
+// double-clicked Commit), `net` allows one network action at a time. It resolves to fn's result, or null
+// when the run was refused.
+const running = new Set()
+let netRunning = 0, runSeq = 0
+async function run(label, fn, { button = null, key = '', net = false } = {}) {
+  if (key && running.has(key)) return null
+  if (net && netRunning > 0) { setStatus('Another network action is still running'); return null }
+  const sb = 'run:' + ++runSeq
+  if (key) running.add(key)
+  if (net) { netRunning++; document.body.classList.add('net-busy') }
+  const was = button?.disabled
+  if (button) { button.classList.add('busy'); button.setAttribute('aria-busy', 'true'); button.disabled = true }
+  // A quick local action (stage) would only flash the spinner, so it appears after a beat; network actions show at once.
+  const show = () => statusbar.set(sb, { text: label, title: label, side: 'left', order: -10, priority: 1, icon: 'spinner' })
+  const t = net ? (show(), 0) : setTimeout(show, 250)
+  try { return await fn() }
+  finally {
+    clearTimeout(t); statusbar.clear(sb)
+    if (key) running.delete(key)
+    if (net && --netRunning === 0) document.body.classList.remove('net-busy')
+    if (button) { button.classList.remove('busy'); button.removeAttribute('aria-busy'); button.disabled = was }
+  }
 }
-$('#toast').addEventListener('click', e => {
-  const b = e.target.closest('[data-toast]'), t = $('#toast')
-  if (!b) return
-  if (b.dataset.toast === 'copy') copyText(t.dataset.link).then(() => { b.textContent = 'Copied' }, err => setStatus('Could not copy: ' + err.message, 'err'))
-  else if (b.dataset.toast === 'open') window.open(t.dataset.link, '_blank', 'noopener')
-  else { clearTimeout(toastTimer); t.hidden = true }
-})
 
 const NET = new Set(['fetch', 'pull', 'push', 'push:tag', 'push:lease', 'push:force', 'sync', 'publish', 'branch:delete:remote', 'submodule:update'])
+const COMMITS = new Set(['commit', 'commit:all', 'amend', 'amend:noedit'])
 
-let netInFlight = 0
-async function gitAction(body, button) {
-  const net = NET.has(body.action)
-  if (net && netInFlight > 0) { setStatus('Another network action is still running', 'err'); return false }
-  if (net) { netInFlight++; document.body.classList.add('net-busy'); button?.classList.add('busy') }
+// The controls that change the repository. They stop working while the server is unreachable (see the stream below).
+const MUTATING = '#commit, #commit-more, #push, #push-more, #pull, #fetch, #sync, #sync-more, #stash-create, #switch-branch, #create-branch, [data-act="stage"], [data-act="unstage"], [data-act="discard"], [data-act="stage-all"], [data-act="unstage-all"], [data-act="discard-all"], [data-hact="stage"], [data-hact="unstage"], [data-hact="discard"]'
+
+async function gitAction(body, button, opts = {}) {
+  if (state.disconnected) { notify({ kind: 'info', title: 'echo is not reachable', detail: 'Nothing was changed. Try again once it reconnects.' }); return false }
+  const st = state.status || {}
+  if (body.action === 'fetch' && !body.remote && state.status && !(st.remotes || []).length) { notify({ kind: 'info', title: 'No remotes to fetch', detail: 'Add a remote in the Git panel first.' }); return false }
+  const msgCtx = { branch: st.branch, upstream: st.tracking?.upstream }
   const sentMessage = body.message
-  let ok = false
-  try {
-    setStatus(`Running git ${body.action.replace(/:/g, ' ')}…`)
-    const out = await post('/api/git', body)
-    // Remote output leads with "To <url>" or progress lines; say what happened and keep Git's text in the tooltip.
-    const done = { 'tag:create': 'Tag created', 'push:tag': 'Tag pushed', fetch: body.remote ? 'Fetched ' + body.remote : 'Fetched all remotes', pull: 'Pulled', push: 'Pushed', 'push:lease': 'Force pushed (with lease)', 'push:force': 'Force pushed', sync: 'Synced', publish: 'Published' }[body.action]
-    setStatus(done ? `${done}\n${out.output || ''}` : out.output || `Done: git ${body.action.replace(/:/g, ' ')}`, 'ok')
-    G.showOutput(body.action, out.output, true)
-    if (body.action.startsWith('remote:')) G.resetRemotes()
-    if (out.pr) showToast('Branch published', out.pr)
-    if (['commit', 'commit:all', 'amend'].includes(body.action)) { if ($('#commit-message').value === (sentMessage ?? $('#commit-message').value)) $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')) }
-    // Amend mode ends only once the amend went through, so a failing hook leaves the retry an amend.
-    if (body.action === 'amend' || body.action === 'amend:noedit') { state.amending = false; state.amendHash = null }
-    ok = true
-  } catch (e) { setStatus(e.message, 'err'); G.showOutput(body.action, e.message, false) }
-  finally { if (net) { if (--netInFlight === 0) document.body.classList.remove('net-busy'); button?.classList.remove('busy') } }
+  let failed = false
+  const ok = await run(progressLabel(body), async () => {
+    try {
+      const out = await post('/api/git', body)
+      const done = describeDone(body, out, msgCtx)
+      // Only an http(s) address becomes a link (a host's output is not trusted to be one).
+      const pr = /^https?:\/\//i.test(out.pr || '') ? out.pr : ''
+      if (done) notify({ ...done, ...(pr ? { detail: pr, timeout: 12000, action: { label: 'Open pull request', run: () => window.open(pr, '_blank', 'noopener') } } : {}) })
+      if (body.action.startsWith('remote:')) G.resetRemotes()
+      if (COMMITS.has(body.action)) { if ($('#commit-message').value === (sentMessage ?? $('#commit-message').value)) $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')) }
+      // Amend mode ends only once the amend went through, so a failing hook leaves the retry an amend.
+      if (body.action === 'amend' || body.action === 'amend:noedit') { state.amending = false; state.amendHash = null }
+      return true
+    } catch (e) { failed = true; notify({ kind: 'error', title: failTitle(body), detail: e.message }); return false }
+  }, { button, key: opts.key || (COMMITS.has(body.action) ? 'commit' : ''), net: NET.has(body.action) })
+  if (ok === null) return false
   await refreshAll()
-  return ok
+  if (COMMITS.has(body.action)) renderCommit()
+  return !failed && ok
 }
 
 // ---------- palette ----------
@@ -3840,7 +3848,7 @@ $('#queue').addEventListener('click', e => {
   if (group) {
     state.queueFocusKey = group.dataset.k
     const sec = group.dataset.sec
-    if (act === 'stage-all') stageIn(sec, groupPaths(sec))
+    if (act === 'stage-all') stageIn(sec, groupPaths(sec), e.target.closest('[data-act]'))
     else if (act === 'unstage-all') unstage(groupPaths(sec))
     else if (act === 'discard-all') discardAll()
     else { state.qClosed.has(sec) ? state.qClosed.delete(sec) : state.qClosed.add(sec); renderQueue() }
@@ -4846,7 +4854,7 @@ $('#commit-menu').addEventListener('click', e => {
   else if (act === 'all') doCommit(true)
   else if (act === 'amend') amend()
   else if (act === 'amend-cancel') { state.amending = false; $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')); renderCommit() }
-  else if (act === 'amend-keep') { gitAction({ action: 'amend:noedit', ...G.commitOpts() }) }
+  else if (act === 'amend-keep') { gitAction({ action: 'amend:noedit', ...G.commitOpts() }, $('#commit')) }
   else if (act === 'undo') undoLastCommit()
 })
 document.addEventListener('click', e => { if (!e.target.closest('#commit-menu, #commit-more')) toggleCommitMenu(false) })
@@ -5240,7 +5248,7 @@ async function restoreTabs(s) {
   }
   state.active = state.tabs.findIndex(t => t.path === s.active)
   if (state.active < 0 && state.tabs.length) state.active = 0
-  if (state.tabs.some(t => t.conflict)) setStatus('Restored your session — some files changed on disk while you were away', 'err')
+  if (state.tabs.some(t => t.conflict)) notify({ kind: 'info', title: 'Restored your session', detail: 'Some files changed on disk while you were away.' })
 }
 
 async function restoreView(s) {
@@ -5298,7 +5306,7 @@ async function boot() {
   persistSession()
 }
 syncScopeInputs()
-Object.assign(ctx, { resetHere, noteLinesFor: R.noteLinesFor, currentPath, rerenderAll: () => { if (state.diffFiles.length) renderDiff() }, undoLastCommit, openPalette, reopenClosedTab, openFileHistory, closeTab, showFind, stepFind, renderTabs, openFile, searchRegex, revealMatch, closeFind, runSearch, visibleRange, lineTop, lineTopAt, tabLines, lineCount, find, hunkLabel, placeCaret, renderEditor, paintAll: () => { paintGutter(); paintSyntax(); paintFind(); paintPreviewNotes() }, resetMetrics: () => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null }, onConfig: () => { Ed.applySettings(); TD.applyTabOrder(); applyWsBar() }, rebaseUI, compareUI, showCommitDiff, startCompare, setRangeDots, setMode, setLogRef, setInspector, toggleGit, setRail, saveFile, setPreview, state, $, api, post, ask, setStatus, scope, gitAction, copyText, goHunk, goTo, rerenderFile, esc, plural, ago, basename, dirname, openFile, refreshAll, activeTab, loadDiff, renderDiff })
+Object.assign(ctx, { notify, resetHere, noteLinesFor: R.noteLinesFor, currentPath, rerenderAll: () => { if (state.diffFiles.length) renderDiff() }, undoLastCommit, openPalette, reopenClosedTab, openFileHistory, closeTab, showFind, stepFind, renderTabs, openFile, searchRegex, revealMatch, closeFind, runSearch, visibleRange, lineTop, lineTopAt, tabLines, lineCount, find, hunkLabel, placeCaret, renderEditor, paintAll: () => { paintGutter(); paintSyntax(); paintFind(); paintPreviewNotes() }, resetMetrics: () => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null }, onConfig: () => { Ed.applySettings(); TD.applyTabOrder(); applyWsBar() }, rebaseUI, compareUI, showCommitDiff, startCompare, setRangeDots, setMode, setLogRef, setInspector, toggleGit, setRail, saveFile, setPreview, state, $, api, post, ask, setStatus, scope, gitAction, copyText, goHunk, goTo, rerenderFile, esc, plural, ago, basename, dirname, openFile, refreshAll, activeTab, loadDiff, renderDiff })
 R.initReview()
 Ops.initOps()
 Pv.initPreview()
@@ -5320,13 +5328,29 @@ document.querySelectorAll('[role=tab]').forEach(b => {
 // heights belong to whichever font was showing, so they are measured again once it is in.
 document.fonts?.ready.then(() => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null; if (state.mode === 'file') renderEditor() })
 if (BASE) startWsBar()
+// While the stream is down git actions would fail or look like they worked, so they are switched off
+// (body.offline dims and blocks MUTATING controls) and a banner says why. Browsing and editing stay.
+function setOffline(off) {
+  document.body.classList.toggle('offline', off)
+  if (off) {
+    banner.set('offline', { kind: 'warn', text: 'Lost connection to echo. Reconnecting…', detail: 'Staging, committing and syncing are paused until it returns. Browsing still works.' })
+    statusbar.set('conn', { text: 'Reconnecting…', title: 'Lost connection to echo', icon: 'warn', side: 'right', order: 100, priority: 1 })
+  } else {
+    banner.clear('offline'); statusbar.clear('conn')
+    notify({ kind: 'info', title: 'Reconnected' })
+  }
+}
+// A disabled-looking control must also be inert for the keyboard.
+document.addEventListener('click', e => {
+  if (!document.body.classList.contains('offline') || !e.target.closest?.(MUTATING)) return
+  e.preventDefault(); e.stopImmediatePropagation()
+  notify({ kind: 'info', title: 'echo is not reachable', detail: 'Nothing was changed. Try again once it reconnects.' })
+}, true)
 const events = new EventSource(withBase('/api/stream'))
 // After a lost connection the server may have restarted with new history; forget the refs key so the
 // first status after reconnecting reloads History and the Log.
 events.onopen = () => {
-  $('.live').classList.remove('off')
-  clearStatus()
-  if (state.disconnected) { state.disconnected = false; state.refsKey = '' }
+  if (state.disconnected) { state.disconnected = false; state.refsKey = ''; setOffline(false) }
 }
 events.onmessage = e => { const st = JSON.parse(e.data); if (booting) pendingStatus = st; else applyStatus(st) }
-events.onerror = () => { state.disconnected = true; $('.live').classList.add('off'); setStatus('Lost the echo server — retrying…', 'err', true) }
+events.onerror = () => { if (!state.disconnected) { state.disconnected = true; setOffline(true) } }
