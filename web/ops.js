@@ -4,29 +4,13 @@ import { ctx } from './ctx.js'
 import { findConflicts, findIncomplete, resolution, resolveAll, excerpt } from './conflicts.js'
 import { replaceRange, applyText } from './edit.js'
 
-const NAMES = { merge: 'Merge', rebase: 'Rebase', 'cherry-pick': 'Cherry-pick', revert: 'Revert' }
-const cap = s => s[0].toUpperCase() + s.slice(1)
-
-export function renderOpBar() {
-  const bar = ctx.$('#op-bar'), op = ctx.state.status?.operation
-  if (!bar) return
-  if (!op) { bar.hidden = true; bar.innerHTML = ''; return }
-  const conflicts = [...ctx.state.changes.values()].filter(c => c.conflict).length
-  const verbs = op === 'merge' || op === 'revert' ? ['continue', 'abort'] : ['continue', 'skip', 'abort']
-  const tip = { continue: conflicts ? 'Resolve and stage the conflicted files first' : 'Carry on', skip: 'Drop this commit and carry on', abort: 'Go back to how things were before it started' }
-  bar.innerHTML = `<b>${NAMES[op] || op} in progress</b><span>${conflicts ? `${conflicts} conflicted file${conflicts === 1 ? '' : 's'} — resolve and stage them to continue` : 'no conflicts left'}</span><span class="grow"></span>`
-    + verbs.map(v => `<button class="btn sm${v === 'continue' ? ' primary' : ''}" data-op="${v}" title="${ctx.esc(tip[v])}"${v === 'continue' && conflicts ? ' disabled' : ''}>${cap(v)}</button>`).join('')
-  bar.hidden = false
-}
+// The banner above the review (app.js, shell-state.js) shows Continue, Skip and Abort; runOp does what they ask.
 
 let opBusy = false
 
-async function opClick(e) {
-  const b = e.target.closest('[data-op]')
+export async function runOp(verb) {
   const op = ctx.state.status?.operation
-  if (!b || !op) return
-  const verb = b.dataset.op
-  if (opBusy) return
+  if (!op || opBusy) return
   if (verb === 'abort') {
     const ok = await ctx.ask({ title: `Abort the ${op}`, tone: 'warn', ok: 'Abort', html: `<p>The ${op} stops and the repository returns to how it was before it started. Resolutions you made so far are dropped.</p>` })
     if (!ok) return
@@ -244,7 +228,6 @@ export function conflictKeys(e) {
 }
 
 export function initOps() {
-  ctx.$('#op-bar')?.addEventListener('click', opClick)
   ctx.$('#conflict-bar')?.addEventListener('click', cfClick)
   document.addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey && e.key === 'F7') conflictKeys(e); else if ((e.metaKey || e.ctrlKey) && e.altKey) conflictKeys(e) }, true)
 }

@@ -23,7 +23,6 @@
 <link rel="stylesheet" href="/feedback.css">
 <link rel="stylesheet" href="/workspace.css">
 <link rel="stylesheet" href="/responsive.css">
-<link rel="stylesheet" href="/compact.css">
 <link rel="stylesheet" href="/lsp.css">
 </head>
 <body>
@@ -32,10 +31,7 @@
     <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" class="m-bg"/><path d="M11 16h9.5a4.8 4.8 0 1 0-1.3 3.4" class="m-e"/><path d="M24.5 11.5a7.5 7.5 0 0 1 0 9" class="m-w"/></svg></div>
     <button id="repo" class="repo" title="Switch repository (⌘⇧O)"><span id="repo-name"></span><svg class="i" viewBox="0 0 16 16"><path d="M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3"/></svg></button>
     <span class="sep">/</span>
-    <button id="branch" class="branch" title="Branches: checkout, merge, rebase, delete">—</button><button id="branch-copy" class="btn quiet icon xs" title="Copy branch name" aria-label="Copy branch name" hidden></button>
-    <span id="track" class="track" hidden></span>
-    <button id="fetch" class="btn quiet sm net" title="Fetch all remotes (git fetch --all --prune)" hidden data-folded><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Fetch <span id="fetched" class="faint"></span></button>
-    <button id="sync" class="btn quiet sm net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 4 4.5M3 9.5a5 5 0 0 0 9 2"/><path d="M4 1.8v2.9h2.9M12 14.2v-2.9H9.1"/></svg><span id="sync-label">Sync</span></button><button id="sync-more" class="btn quiet icon xs net" title="Fetch, pull and push" aria-haspopup="menu" aria-expanded="false" aria-label="Sync options" hidden><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+    <button id="branch" class="branch" title="Branch and remote: switch, fetch, pull, push" aria-haspopup="dialog" aria-expanded="false"><svg class="i br-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/></svg><span id="branch-name">—</span></button>
   </div>
   <div class="seg mode-switch" role="tablist" aria-label="Workspace mode">
     <button data-mode="diff" class="on" role="tab">Review</button>
@@ -46,7 +42,6 @@
     <div id="trace" class="trace" aria-label="Change trace: every changed file and its hunks"></div>
     <div class="tb-right">
       <button id="search-open" class="btn quiet sm search" title="Go to file (⌘K)"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg><kbd>⌘K</kbd></button>
-      <a id="remote-open" class="btn quiet icon" href="#" target="_blank" rel="noopener noreferrer" title="Open the remote repository in a new tab" aria-label="Open remote repository" hidden><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>
       <span class="tb-group"><button id="tree-toggle" class="btn quiet icon" title="Toggle sidebar (⌘B)"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
       <button id="git-toggle" class="btn quiet icon" title="Git panel: history and tools (⌘J)" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg><em id="tb-staged" class="badge" hidden></em></button></span>
       <button id="more-open" class="btn quiet icon" title="Theme, settings, shortcuts, switch repository" aria-haspopup="menu" aria-expanded="false" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
@@ -63,11 +58,6 @@
       <div class="repo-stop"><button class="btn sm quiet" data-repo-quit>Quit all echo processes</button></div>
     </div>
   </div>
-  <div id="branch-pop" class="pop branch-pop" hidden>
-    <input id="branch-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="branch-list" aria-label="Search branches and tags" placeholder="Search branches and tags" autocomplete="off" spellcheck="false">
-    <button id="bp-new" class="th"><span class="ok">＋</span>New branch…</button>
-    <div id="branch-list" role="listbox" aria-label="Branches and tags"></div>
-  </div>
   <div id="theme-pop" class="pop" hidden>
     <input id="theme-filter" class="field" aria-label="Search themes" placeholder="Search themes" autocomplete="off" spellcheck="false">
     <div id="theme-list"></div>
@@ -77,7 +67,8 @@
 
 <main class="desk">
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
-  <aside id="tree-panel" class="pane sidebar">
+  <div id="git-scrim" class="git-scrim" hidden></div>
+  <aside id="tree-panel" class="pane sidebar" aria-label="Sidebar">
     <div id="grip-tree" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
     <div class="pane-head">
       <div class="seg rail-switch" role="tablist">
@@ -87,8 +78,8 @@
         <button data-rail="notes" class="ico" role="tab" title="Review notes for the agent" aria-label="Review notes" aria-selected="false"><svg class="i" viewBox="0 0 16 16"><path d="M3.5 2.5h9v8l-3 3h-6z"/><path d="M9.5 13.5v-3h3M5.5 6h5M5.5 8.5h3"/></svg><span id="note-count" class="count"></span></button>
         <button data-rail="search" class="ico" role="tab" title="Search in files (⌘⇧F)" aria-label="Search in files" aria-selected="false"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
       </div>
+      <button id="tree-close" class="btn quiet icon tree-close" aria-label="Close sidebar" title="Close (Esc)"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
-    <div id="op-bar" class="op-bar" hidden></div>
     <div class="filter-row">
       <div class="filter-box">
         <input id="file-filter" class="field" placeholder="Filter changed files" aria-label="Filter changed files" autocomplete="off" spellcheck="false">
@@ -279,7 +270,7 @@
     </div>
   </section>
 
-  <aside id="git-panel" class="pane inspector">
+  <aside id="git-panel" class="pane inspector" aria-label="Git panel">
     <div id="grip-git" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize Git panel" tabindex="0"></div>
     <div class="pane-head">
       <div class="seg insp-switch" role="tablist">
@@ -289,7 +280,7 @@
         <button data-insp="tools" role="tab" aria-selected="false" title="Remotes, worktrees, submodules, reflog, compare">Tools</button>
       </div>
       <span id="staged-count" class="dim"></span>
-      <button id="git-pin" class="btn quiet icon xs" title="Pin the Git panel beside the review" aria-label="Pin Git panel" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/></svg></button>
+      <button id="git-pin" class="btn quiet icon xs" title="Always dock the Git panel beside the review" aria-label="Pin Git panel" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/></svg></button>
       <button id="git-close" class="btn quiet icon xs" title="Close (⌘J)" aria-label="Close Git panel">✕</button>
     </div>
     <div id="insp" class="insp" data-insp="history">
@@ -340,8 +331,32 @@
   <div class="sb-left"><span id="status" role="status" aria-live="polite" data-sb-anchor></span></div>
   <div class="sb-right"><span id="vim-mode-badge" class="vim-badge" hidden data-sb-anchor></span></div>
   <input id="vim-cmd" class="vim-cmd" placeholder=":" hidden autocomplete="off" spellcheck="false" aria-label="Editor command">
-  <span class="console-help"><span><kbd>j</kbd><kbd>k</kbd> hunk</span><span><kbd>n</kbd><kbd>p</kbd> file</span><span><kbd>s</kbd> stage</span><span><kbd>e</kbd> edit</span><span><kbd>⌘J</kbd> Git</span><span><kbd>?</kbd> keys</span></span>
 </footer>
+
+<div id="branch-layer" class="modal pop-layer" hidden>
+  <div id="branch-pop" class="pop branch-pop" role="dialog" aria-label="Branch and remote">
+    <div class="bp-head">
+      <div class="bp-line">
+        <span id="bp-name" class="bp-name"></span>
+        <button id="bp-copy" class="btn quiet icon xs" aria-label="Copy branch name" title="Copy branch name" hidden></button>
+        <a id="remote-open" class="btn quiet icon xs" href="#" target="_blank" rel="noopener noreferrer" title="Open the remote repository in a new tab" aria-label="Open remote repository" hidden><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>
+      </div>
+      <div id="bp-track" class="bp-track"></div>
+      <div id="bp-fetched" class="bp-fetched"></div>
+      <div id="bp-acts" class="bp-acts">
+        <button id="bp-fetch" class="btn sm bp-act net" title="Fetch all remotes (git fetch --all --prune)"><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span class="lbl">Fetch</span></button>
+        <button id="bp-pull" class="btn sm bp-act net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v9M4.5 8 8 11.5 11.5 8M3.5 13.5h9"/></svg><span class="lbl">Pull</span></button>
+        <button id="bp-push" class="btn sm bp-act net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M8 13.5v-9M4.5 8 8 4.5 11.5 8M3.5 2.5h9"/></svg><span class="lbl">Push</span></button>
+        <button id="bp-sync" class="btn sm bp-act net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 4 4.5M3 9.5a5 5 0 0 0 9 2"/><path d="M4 1.8v2.9h2.9M12 14.2v-2.9H9.1"/></svg><span class="lbl">Sync</span></button>
+        <button id="bp-publish" class="btn sm primary bp-act net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M8 13.5v-9M4.5 8 8 4.5 11.5 8M3.5 2.5h9"/></svg><span class="lbl">Publish branch</span></button>
+      </div>
+      <p id="bp-why" class="bp-why" hidden></p>
+    </div>
+    <input id="branch-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="branch-list" aria-label="Search branches and tags" placeholder="Search branches and tags" autocomplete="off" spellcheck="false">
+    <div id="branch-list" role="listbox" aria-label="Branches and tags"></div>
+    <div class="bp-foot"><button id="bp-new" class="th"><span class="ok" aria-hidden="true">＋</span>New branch…</button><span class="bp-keys"><kbd>↵</kbd> switch · <kbd>⌘↵</kbd> actions</span></div>
+  </div>
+</div>
 
 <div id="palette" class="modal" hidden>
   <div class="palette-card" role="dialog" aria-modal="true" aria-label="Command palette">
@@ -424,13 +439,13 @@
   <div class="modal-card ov-panel settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-desc">
     <header class="modal-head"><div class="modal-titles"><h2 id="settings-title" class="modal-title">Settings</h2><p id="settings-desc" class="modal-desc">Shared by every repository</p></div><button class="btn quiet icon modal-x" data-close aria-label="Close" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
     <div class="set-wrap">
-    <nav class="set-nav" aria-label="Settings sections">
-      <button data-pane="appearance" class="on">Appearance</button>
-      <button data-pane="layout">Layout</button>
-      <button data-pane="review">Review</button>
-      <button data-pane="editor">Editor</button>
-      <button data-pane="languages">Languages</button>
-      <button data-pane="commit">Commit</button>
+    <nav class="set-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+      <button data-pane="appearance" class="on" role="tab">Appearance</button>
+      <button data-pane="layout" role="tab">Layout</button>
+      <button data-pane="review" role="tab">Review</button>
+      <button data-pane="editor" role="tab">Editor</button>
+      <button data-pane="languages" role="tab">Languages</button>
+      <button data-pane="commit" role="tab">Commit</button>
     </nav>
     <div class="set-body" tabindex="-1">
       <section class="set-sec" data-pane="appearance">

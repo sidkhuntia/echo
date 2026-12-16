@@ -1,10 +1,11 @@
 // Banners: persistent state shown at the top of the centre pane (PLAN D8, decisions §12).
 //
-//   banner.set(id, { kind: 'info'|'warn'|'error', text, detail, actions: [{ label, run, primary }] })
+//   banner.set(id, { kind: 'info'|'warn'|'error', text, detail, order, actions: [{ label, run, primary, disabled, title }] })
 //   banner.clear(id)
 //
 // A banner is a tinted strip with a full 1px border in the semantic colour, an icon, the text, and at
-// most two buttons. The container is #banners (inside section.pane.review, after the toolbar). Setting
+// most three buttons (disabled ones keep their reason in `detail`). `order` sorts banners (default 5, lower
+// first). The container is #banners (inside section.pane.review, after the toolbar). Setting
 // an id again updates it in place, so a banner can follow a changing state without flicker.
 
 const IC = {
@@ -17,7 +18,7 @@ const els = new Map()
 const host = () => document.getElementById('banners')
 
 export const banner = {
-  set(id, { kind = 'info', text = '', detail = '', actions = [] } = {}) {
+  set(id, { kind = 'info', text = '', detail = '', actions = [], order = 5 } = {}) {
     const box = host()
     if (!box) return
     kind = IC[kind] ? kind : 'info'
@@ -30,6 +31,7 @@ export const banner = {
       box.append(el)
     }
     el.dataset.kind = kind
+    el.dataset.order = String(order)
     el.setAttribute('role', kind === 'info' ? 'status' : 'alert')
     el.textContent = ''
     const ic = document.createElement('span'); ic.className = 'fb-ic'; ic.innerHTML = IC[kind]
@@ -38,7 +40,7 @@ export const banner = {
     body.append(t)
     if (detail) { const d = document.createElement('div'); d.className = 'fb-detail'; d.textContent = detail; body.append(d) }
     el.append(ic, body)
-    const list = actions.slice(0, 2)
+    const list = actions.slice(0, 3)
     if (list.length) {
       const row = document.createElement('div'); row.className = 'fb-actions'
       for (const a of list) {
@@ -46,11 +48,16 @@ export const banner = {
         b.type = 'button'
         b.className = 'btn sm' + (a.primary ? ' primary' : '')
         b.textContent = a.label
+        if (a.disabled) b.disabled = true
+        if (a.title) b.title = a.title
         b.onclick = () => a.run?.()
         row.append(b)
       }
       el.append(row)
     }
+    // Stable sort by order, then by first appearance.
+    const kids = [...box.children].sort((a, b) => (+a.dataset.order || 0) - (+b.dataset.order || 0))
+    kids.forEach((k, i) => { if (box.children[i] !== k) box.insertBefore(k, box.children[i]) })
     box.hidden = false
   },
   clear(id) {

@@ -1,11 +1,11 @@
 // Status bar items (PLAN D6, decisions §12). The bar is 28px of buttons and text, 13px, tabular figures:
 //
-//   statusbar.set(id, { text, title, onClick, side: 'left'|'right', order, modes: ['diff','file','log'] | null, priority, icon })
+//   statusbar.set(id, { text, title, label (aria-label), onClick, side: 'left'|'right', order, modes: ['diff','file','log'] | null, priority, icon })
 //   statusbar.clear(id)
 //   statusbar.setMode('diff' | 'file' | 'log')
 //
 // An item with onClick is a real <button>, otherwise a <span>. `modes: null` shows it in every mode.
-// Below 700px only priority 1 items stay (priority defaults to 2). `icon` is 'spinner' or 'warn'.
+// Below 700px only priority 1 items stay (priority defaults to 2). `icon` is 'spinner', 'warn' or 'branch'.
 // Which items are visible is pure (visibleItems), so web/statusbar.test.mjs needs no DOM.
 
 export function normalize(id, spec = {}) {
@@ -13,6 +13,7 @@ export function normalize(id, spec = {}) {
     id,
     text: String(spec.text ?? ''),
     title: spec.title || '',
+    label: spec.label || '',
     onClick: typeof spec.onClick === 'function' ? spec.onClick : null,
     side: spec.side === 'right' ? 'right' : 'left',
     order: Number.isFinite(spec.order) ? spec.order : 0,
@@ -57,6 +58,7 @@ export function createStatusbar({ onChange = () => {} } = {}) {
 const IC = {
   spinner: '<span class="sb-spin" aria-hidden="true"></span>',
   warn: '<svg class="sb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8z"/><path d="M8 6.6v3.2M8 11.6v.1"/></svg>',
+  branch: '<svg class="sb-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/></svg>',
 }
 
 function mount(bar) {
@@ -89,6 +91,7 @@ function mount(bar) {
         const key = it.icon + '|' + it.text
         if (el._key !== key) { el._key = key; el.innerHTML = `${IC[it.icon] ? `<span class="sb-ic">${IC[it.icon]}</span>` : ''}<span class="sb-txt"></span>`; el.querySelector('.sb-txt').textContent = it.text }
         if (it.title) el.title = it.title; else el.removeAttribute('title')
+        if (it.label) el.setAttribute('aria-label', it.label); else el.removeAttribute('aria-label')
         el._click = it.onClick
         // Place after the previous item (or first), before the anchor, without re-inserting what is already in place.
         const at = prev ? prev.nextSibling : box.firstChild

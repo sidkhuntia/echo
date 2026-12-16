@@ -32,6 +32,9 @@ import { checkState, twinSec, partlyTitle, withRenamed, renameLabel, groupTotals
 import { statusbar } from './statusbar.js'
 import { banner } from './banner.js'
 import { describeDone, failTitle, progressLabel } from './gitmsg.js'
+import * as SS from './shell-state.js'
+import { initTablists } from './tablist.js'
+import { nextInDialog } from './focus.js'
 
 const $ = s => document.querySelector(s)
 const state = {
@@ -150,7 +153,7 @@ function applyStatus(s, schedule = true) {
   if (state.search.res) scheduleSearch()
   syncTabs()
   refreshGutter()
-  Ops.renderOpBar()
+  renderStateBanners()
   FO.refreshSide()
   if (state.mode === 'file') Ops.renderConflictBar()
   if (schedule && LIVE.includes(scope())) state.mode === 'diff' ? scheduleDiff() : (state.diffStale = true)
@@ -331,8 +334,8 @@ const iconBtn = (act, icon, title, name = '') => `<button class="btn quiet icon 
 // The group a row belongs to decides which scope shows its diff: staged rows the index, the rest the working tree.
 const secScope = sec => sec === 'staged' ? 'staged' : 'worktree'
 
-const skelRows = (widths = [72, 54, 84, 62, 48]) => `<div class="skel-list" aria-busy="true">${widths.map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div>`
-const skelDiffHTML = () => `<div class="skel-diff" aria-busy="true"><div class="skel-file"><div class="skel-head"><div class="skel-row" style="width:180px"></div></div><div class="skel-code">${[64, 82, 48, 76, 58, 70].map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div></div></div>`
+const skelRows = (widths = [72, 54, 84, 62, 48], label = 'Loading') => `<div class="skel-list" role="status" aria-busy="true" aria-label="${label}">${widths.map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div>`
+const skelDiffHTML = () => `<div class="skel-diff" role="status" aria-busy="true" aria-label="Loading the diff"><div class="skel-file"><div class="skel-head"><div class="skel-row" style="width:180px"></div></div><div class="skel-code">${[64, 82, 48, 76, 58, 70].map(w => `<div class="skel-row" style="width:${w}%"></div>`).join('')}</div></div></div>`
 const errCardHTML = (title, body) => `<div class="inline-err" role="alert"><b>${esc(title)}</b>${body ? `<span>${esc(body)}</span>` : ''}</div>`
 
 // Whether keyboard focus is on a keyed Changes row or group header right now (renderQueue
@@ -362,8 +365,9 @@ function renderQueue() {
   const all = [...state.changes.values()]
   $('#change-count').textContent = all.length || ''
   const empty = html => { q.innerHTML = html; q.removeAttribute('role'); delete q.dataset.html; renderFilterNote(0, 0); renderPickBar() }
-  if (state.status && !state.status.git) return empty(`<div class="empty"><b>Not a Git repository</b>Browsing and editing still work; Git actions are off.</div>`)
+  if (state.status && !state.status.git) return empty(`<div class="empty"><b>Not a Git repository</b>You can still browse and edit files. Run <code>git init</code> here to turn on review and history.</div>`)
   if (!all.length && state.status?.error) return empty(errCardHTML('Can’t read changes', state.status.error))
+  if (!all.length && state.status && !state.status.head) return empty(`<div class="empty"><b>Nothing to commit yet</b>Files you add here show up for review.</div>`)
   if (!all.length) return empty(`<div class="empty"><b>No changes</b>The working tree matches HEAD.<div class="empty-act"><button class="btn sm quiet" data-qempty="files">Browse files</button></div></div>`)
   const filter = $('#file-filter').value.trim().toLowerCase()
   const list = all.filter(c => !filter || c.path.toLowerCase().includes(filter) || (c.from || '').toLowerCase().includes(filter))
@@ -768,7 +772,7 @@ async function fetchDiff(signal) {
     if (!ref) return diffMessage('Pick a commit', 'Choose one under History in the Git panel, or type a hash.')
     params.set('ref', ref)
   }
-  if (state.status && !state.status.git) return diffMessage('No repository here', 'Open files from the sidebar to read or edit them.')
+  if (state.status && !state.status.git) return diffMessage('Not a git repository', 'Open files from the sidebar to read or edit them. Run git init in this folder to turn on review, staging and history.')
   if (state.config.renames !== false) params.set('renames', '1')
   state.diffParams = params
   if (!$('#diff .dfile')) $('#diff').innerHTML = skelDiffHTML()
@@ -795,7 +799,7 @@ function cleanHTML() {
   const line = (k, v) => `<div class="quiet-row"><span>${k}</span><b>${v}</b></div>`
   const act = tracked && t.ahead
     ? `<button class="btn sm quiet-act" data-empty="sync">${t.behind ? 'Pull and push' : `Push ${plural(t.ahead, 'commit')}`}</button>`
-    : `<button class="btn sm quiet-act" data-empty="log">View commit log</button>`
+    : state.status?.head ? `<button class="btn sm quiet-act" data-empty="log">View commit log</button>` : ''
   return `<div class="quiet-card">`
     + (last ? line('Last commit', `<span class="mono">${esc(last.short)}</span> ${esc(last.subject)} <span class="faint">${ago(last.time)}</span>`) : '')
     + (tracked ? line('Branch', t.ahead || t.behind ? `${t.behind ? `<span class="in">↓${t.behind}</span> ` : ''}${t.ahead ? `<span class="out">↑${t.ahead}</span> ` : ''}vs ${esc(t.upstream)}` : `up to date with ${esc(t.upstream)}`) : '')
@@ -946,7 +950,7 @@ function renderDiff(anchor = null) {
     return diffMessage('No file matches the filter', 'Clear the filter above to see all changed files again.', '', true)
   }
   if (!files.length) {
-    const why = { head: ['Nothing to review', 'The working tree matches HEAD. When an agent writes something, it shows up here.'], worktree: ['No unstaged changes', 'Everything is staged or clean.'], staged: ['Nothing staged', 'Stage files from the sidebar to build a commit.'] }[scope()] || ['No differences', 'These refs point at the same content.']
+    const why = { head: state.status && !state.status.head ? ['No commits yet', 'Nothing has been written here yet. When an agent adds files, they show up here and your first commit starts the history.'] : ['Nothing to review', 'The working tree matches HEAD. When an agent writes something, it shows up here.'], worktree: ['No unstaged changes', 'Everything is staged or clean.'], staged: ['Nothing staged', 'Stage files from the sidebar to build a commit.'] }[scope()] || ['No differences', 'These refs point at the same content.']
     state.cleanShown = scope() === 'head'
     return diffMessage(...why, state.cleanShown ? cleanHTML() : '')
   }
@@ -2541,10 +2545,7 @@ async function commitAndPush(all) {
 // ---------- ledger ----------
 function renderGit() {
   const s = state.status || {}
-  $('#branch').textContent = s.branch || (s.git === false ? 'no repository' : '—')
-  const named = s.branch && !s.branch.startsWith('detached@')
-  $('#branch-copy').hidden = !named
-  $('#branch-copy').dataset.copyref = named ? s.branch : ''
+  $('#branch-name').textContent = SS.isDetached(s.branch) ? SS.branchLabel(s).replace('Detached at', 'Detached') : s.branch || (s.git === false ? 'no repository' : '—')
   $('#repo-name').textContent = s.root ? basename(s.root) : ''
   document.title = s.root ? `${basename(s.root)} — ${s.branch || 'echo'}` : 'echo'
   renderTracking()
@@ -2581,7 +2582,7 @@ function renderGit() {
   }
   renderLogRefs()
   renderBranches()
-  if (!$('#branch-pop').hidden) renderBranchPop()
+  if (branchPopOpen()) { renderBranchHead(); renderBranchPop() }
 }
 
 // ---------- branches ----------
@@ -2741,25 +2742,84 @@ function setLogRef(ref) {
   renderBranches()
 }
 
-let branchSel = 0 // the highlighted row in the branch popover, as repoSel is in the repo popover
-function toggleBranchPop(open = $('#branch-pop').hidden) {
-  if (open && state.status?.git === false) return
-  $('#branch-pop').hidden = !open
-  if (!open) return O.closeMenu('api')
+// ---------- branch popover ----------
+// The home of remote state: branch name and copy, upstream and ahead/behind, when it was last fetched, and the
+// Fetch / Pull / Push / Sync / Publish buttons, over a filterable list of branches and tags. It is a layer on
+// the overlay stack (focus trap, inert page, focus returns to the opener) around a combobox: the filter holds
+// focus, arrows move the highlight, Enter switches, ⌘Enter opens the row's menu.
+let branchSel = 0 // the highlighted row, as repoSel is in the repo popover
+let branchLayer = null
+const branchPopOpen = () => !!branchLayer && !branchLayer.closed
+function toggleBranchPop(open = !branchPopOpen(), trigger = $('#branch')) {
+  if (!open) {
+    if (!branchPopOpen()) return
+    O.closeMenu('api')
+    O.closeLayer(branchLayer)
+    branchLayer = null
+    return
+  }
+  if (state.status?.git === false || branchPopOpen()) return
   toggleThemes(false)
   toggleRepoPop(false)
   $('#branch-filter').value = ''
   branchSel = 0
+  renderBranchHead()
   renderBranchPop()
-  $('#branch-filter').focus()
+  placeBranchPop(trigger)
+  $('#branch').setAttribute('aria-expanded', 'true')
+  branchLayer = O.openLayer($('#branch-layer'), {
+    opener: trigger,
+    focus: () => $('#branch-filter'),
+    onClose: () => { $('#branch').setAttribute('aria-expanded', 'false'); branchLayer = null },
+  })
+}
+
+// Under the title bar's branch button, or above the status bar's; a full-width sheet on a phone.
+function placeBranchPop(trigger) {
+  const pop = $('#branch-pop')
+  for (const k of ['left', 'top', 'bottom', 'width', 'maxHeight']) pop.style[k] = ''
+  if (compact.matches) return
+  const r = trigger.getBoundingClientRect(), w = Math.min(380, innerWidth - 16)
+  pop.style.width = w + 'px'
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px'
+  if (trigger.closest('.statusbar')) { pop.style.bottom = innerHeight - r.top + 4 + 'px'; pop.style.maxHeight = Math.max(260, r.top - 12) + 'px' }
+  else { pop.style.top = r.bottom + 4 + 'px'; pop.style.maxHeight = Math.max(260, innerHeight - r.bottom - 12) + 'px' }
+}
+
+// The remote part of the header: it follows the status while the popover is open, so a fetch updates it in place.
+function renderBranchHead() {
+  const s = state.status || {}, rs = SS.remoteState(s), det = SS.isDetached(s.branch), t = s.tracking
+  $('#bp-name').textContent = SS.branchLabel(s) || '—'
+  const copy = $('#bp-copy')
+  copy.hidden = det || !s.branch
+  copy.dataset.copyref = det ? '' : s.branch || ''
+  $('#bp-track').textContent = rs.kind === 'tracked' ? `${rs.upstream} · ↑${rs.ahead} ↓${rs.behind}${rs.ahead || rs.behind ? '' : ' · up to date'}`
+    : rs.kind === 'gone' ? `${rs.upstream} · gone` : rs.kind === 'no-upstream' ? 'No upstream' : rs.kind === 'no-remote' ? 'No remote' : det ? 'Not on a branch' : ''
+  $('#bp-fetched').textContent = (s.remotes || []).length ? SS.fetchedText(s.fetchedAt) : ''
+  const shown = new Map(rs.actions.map(a => [a.id, a]))
+  for (const id of ['fetch', 'pull', 'push', 'sync', 'publish']) {
+    const b = $('#bp-' + id), a = shown.get(id)
+    b.hidden = !a
+    if (!a) continue
+    b.querySelector('.lbl').textContent = a.label
+    b.classList.toggle('primary', !!a.primary)
+    b.title = a.title || (id === 'fetch' ? `Fetch all remotes (git fetch --all --prune)\n${SS.fetchedText(s.fetchedAt)}` : id === 'publish' ? `Push ${t?.name || s.branch || 'this branch'} and set its upstream (git push -u)` : id === 'pull' ? 'git pull' : 'git push')
+  }
+  $('#bp-acts').hidden = !rs.actions.length
+  const why = $('#bp-why')
+  why.hidden = !rs.why
+  why.textContent = rs.why
 }
 
 function renderBranchPop() {
   const s = state.status || {}, f = $('#branch-filter').value.toLowerCase()
   const match = n => !f || n.toLowerCase().includes(f)
   let n = 0
-  const item = (ref, kind, extra = '') => { const i = n++; return `<div class="th bp-row ${kind === 'local' && ref === s.branch ? 'on' : ''} ${i === branchSel ? 'sel' : ''}" role="option" id="bp-opt-${i}" aria-selected="${i === branchSel}" data-ref="${esc(ref)}" data-kind="${kind}" title="${esc(ref)}"><span class="ok">${kind === 'local' && ref === s.branch ? '✓' : ''}</span><span class="nm">${esc(ref)}</span>${extra}${copyBtn(ref, 'bcopy')}<span class="go">›</span></div>` }
-  const sec = (title, rows, more = 0) => rows.length ? `<h5>${title}</h5>${rows.join('')}${more ? `<div class="bp-more faint">${more} more — keep typing</div>` : ''}` : ''
+  const item = (ref, kind, extra = '') => {
+    const i = n++, cur = kind === 'local' && ref === s.branch
+    return `<div class="th bp-row ${cur ? 'on' : ''} ${i === branchSel ? 'sel' : ''}" role="option" id="bp-opt-${i}" aria-selected="${i === branchSel}" data-i="${i}" data-ref="${esc(ref)}" data-kind="${kind}" title="${esc(ref)}"><span class="ok" aria-hidden="true">${cur ? '✓' : ''}</span><span class="nm">${esc(ref)}</span>${cur ? '<span class="sr-only">, current branch</span>' : ''}${extra}${copyBtn(ref, 'bcopy')}<button type="button" class="go" data-more tabindex="-1" aria-label="Actions for ${esc(ref)}" title="Actions (⌘↵)">›</button></div>`
+  }
+  const sec = (title, rows, more = 0) => rows.length ? `<div role="group" aria-label="${title}"><h5 aria-hidden="true">${title}</h5>${rows.join('')}${more ? `<div class="bp-more faint">${more} more — keep typing</div>` : ''}</div>` : ''
   const local = (s.local || []).filter(b => match(b.name))
   const remote = (s.remote || []).filter(match)
   const tags = (s.tags || []).filter(match)
@@ -2768,9 +2828,38 @@ function renderBranchPop() {
   $('#branch-list').innerHTML = sec('Local', local.map(b => item(b.name, 'local', trackHTML(b) + mergedHTML(b))))
     + sec('Remote', remote.slice(0, 50).map(r => item(r, 'remote', remoteMergedHTML(s, r))), Math.max(0, remote.length - 50))
     + sec('Tags', tags.slice(0, 30).map(t => item(t, 'tag')), Math.max(0, tags.length - 30))
-    || '<div class="bp-more faint">No branch or tag matches.</div>'
+    || '<div class="bp-more faint" role="presentation">No branch or tag matches.</div>'
   if (total) $('#branch-filter').setAttribute('aria-activedescendant', 'bp-opt-' + branchSel)
   else $('#branch-filter').removeAttribute('aria-activedescendant')
+}
+
+// Move the highlight without rebuilding the rows (a rebuild under the pointer would eat hover and clicks).
+function setBranchSel(i) {
+  const rows = [...document.querySelectorAll('#branch-list .bp-row')]
+  if (!rows.length) return
+  branchSel = (i + rows.length) % rows.length
+  rows.forEach((r, k) => { r.classList.toggle('sel', k === branchSel); r.setAttribute('aria-selected', String(k === branchSel)) })
+  $('#branch-filter').setAttribute('aria-activedescendant', rows[branchSel].id)
+  rows[branchSel].scrollIntoView({ block: 'nearest' })
+}
+
+// Enter on a row: switch to it. A dirty tree asks first, with the popover still open behind the question.
+async function checkoutRef(ref, kind) {
+  const first = refActions(ref, kind)[0]
+  if (!first || typeof first[1] !== 'object') return toggleBranchPop(false) // already on it
+  const dirty = state.changes.size
+  if (dirty) {
+    const ok = await ask({ title: `Switch to ${ref}?`, ok: 'Switch', html: `<p>You have ${plural(dirty, 'uncommitted change')}. Git brings them along when it can, and stops without changing anything when they would be overwritten.</p>` })
+    if (!ok) return $('#branch-filter').focus()
+  }
+  toggleBranchPop(false)
+  await gitAction(first[1])
+}
+
+async function newBranchHere() {
+  toggleBranchPop(false)
+  const name = await ask({ title: 'Name the new branch', ok: 'Create', html: '<p class="note">Starts from the current commit.</p>', input: { label: 'Branch name', placeholder: 'feature/name' } })
+  if (name) await gitAction({ action: 'branch:create', from: name })
 }
 
 // ---------- repositories ----------
@@ -3378,23 +3467,12 @@ async function goCommitFile(hash, path) {
   goFile(i)
 }
 
-// Counts are against the upstream as of the last fetch, so the Fetch button carries its age.
+// Counts are against the upstream as of the last fetch: the status bar item and the branch popover say how old that is.
 function renderTracking() {
   const s = state.status || {}, t = s.tracking
   const remote = (s.remotes || []).length > 0
-  $('#fetch').hidden = true
-  $('#sync-more').hidden = !remote
-  $('#sync').hidden = !remote || !t
-  $('#fetched').textContent = s.fetchedAt ? ago(s.fetchedAt) : 'never'
-  $('#fetch').title = `Fetch all remotes (git fetch --all --prune)\nLast fetched: ${s.fetchedAt ? new Date(s.fetchedAt * 1000).toLocaleString() : 'never'}`
   const tracked = !!(t && t.upstream && !t.gone)
-  // Only non-zero directions are shown; an up-to-date branch shows nothing.
-  $('#track').hidden = !t?.upstream || (!t.gone && !t.ahead && !t.behind)
-  if (!$('#track').hidden) {
-    $('#track').innerHTML = t.gone ? '<span class="gone">upstream gone</span>'
-      : (t.behind ? `<span class="in">↓${t.behind}</span>` : '') + (t.ahead ? `<span class="out">↑${t.ahead}</span>` : '')
-    $('#track').title = t.gone ? `${t.upstream} was deleted on the remote` : `${t.behind} incoming, ${t.ahead} outgoing vs ${t.upstream} (as of the last fetch)`
-  }
+  renderBranchItem()
   // A branch with no upstream has nothing to pull: the panel offers Publish Branch, which is also its push.
   const fresh = remote && !tracked
   $('#pull-label').textContent = fresh ? 'Publish Branch' : 'Pull'
@@ -3402,13 +3480,40 @@ function renderTracking() {
   $('#pull').classList.toggle('primary', fresh)
   document.querySelector('.push-split').hidden = fresh
   $('#pull-more').hidden = fresh
-  $('#sync-label').textContent = tracked ? (t.ahead || t.behind ? `Sync ${t.behind ? t.behind + '↓' : ''}${t.ahead ? t.ahead + '↑' : ''}` : 'Sync') : 'Publish'
-  $('#sync').title = tracked ? `Pull${t.behind ? ` ${t.behind}` : ''}, then push${t.ahead ? ` ${t.ahead}` : ' if ahead'} (${t.upstream})` : `Push ${t?.name || 'this branch'} and set its upstream (git push -u)`
-  $('#sync').classList.toggle('attn', tracked && (t.ahead > 0 || t.behind > 0))
   $('#rail-out').hidden = !(tracked && t.ahead > 0)
   $('#rail-out').textContent = t?.ahead || ''
   $('#rail-out').parentElement.title = tracked && t.ahead ? `History · ${plural(t.ahead, 'commit')} to push` : 'History'
 }
+
+// The status bar's left item: branch, ahead/behind, and (in its tooltip) how stale the counts are.
+function renderBranchItem() {
+  const it = SS.branchItem(state.status)
+  if (!it) return statusbar.clear('branch')
+  statusbar.set('branch', { ...it, icon: 'branch', label: 'Branch and remote', side: 'left', order: 0, priority: 1, onClick: () => toggleBranchPop(true, $('.statusbar [data-sb="branch"]')) })
+}
+setInterval(renderBranchItem, 30000)
+
+// Persistent states (stopped merge/rebase, detached HEAD, no repository, no commits) live in banners above the review.
+const bannerSig = new Map()
+const BANNER_RUN = {
+  continue: () => Ops.runOp('continue'), skip: () => Ops.runOp('skip'), abort: () => Ops.runOp('abort'),
+  'branch-here': () => newBranchHere(),
+  'stage-all': () => stage([...state.changes.keys()], null, 'stage-all'),
+  retry: () => retryBoot(),
+}
+function renderStateBanners() {
+  const conflicts = [...state.changes.values()].filter(c => c.conflict).length
+  const specs = SS.stateBanners(state.status, { conflicts, changes: state.changes.size })
+  const want = new Set(specs.map(b => b.id))
+  for (const id of ['op', 'detached', 'nogit', 'nocommits']) if (!want.has(id) && bannerSig.delete(id)) banner.clear(id)
+  for (const b of specs) {
+    const sig = JSON.stringify(b)
+    if (bannerSig.get(b.id) === sig) continue // rebuilding an unchanged banner would drop focus from its buttons
+    bannerSig.set(b.id, sig)
+    banner.set(b.id, { ...b, actions: b.actions.map(a => ({ ...a, run: () => BANNER_RUN[a.id]?.() })) })
+  }
+}
+ // "last fetched 3 min ago" in the tooltip goes stale on its own
 
 function counts(b) {
   if (!b || !b.upstream) return ''
@@ -3570,7 +3675,7 @@ const NET = new Set(['fetch', 'pull', 'push', 'push:tag', 'push:lease', 'push:fo
 const COMMITS = new Set(['commit', 'commit:all', 'amend', 'amend:noedit'])
 
 // The controls that change the repository. They stop working while the server is unreachable (see the stream below).
-const MUTATING = '#commit, #commit-more, #push, #push-more, #pull, #fetch, #sync, #sync-more, #stash-create, #switch-branch, #create-branch, [data-act="stage"], [data-act="unstage"], [data-act="discard"], [data-act="stage-all"], [data-act="unstage-all"], [data-act="discard-all"], [data-hact="stage"], [data-hact="unstage"], [data-hact="discard"]'
+const MUTATING = '#commit, #commit-more, #push, #push-more, #pull, .bp-act, #stash-create, #switch-branch, #create-branch, [data-act="stage"], [data-act="unstage"], [data-act="discard"], [data-act="stage-all"], [data-act="unstage-all"], [data-act="discard-all"], [data-hact="stage"], [data-hact="unstage"], [data-hact="discard"]'
 
 async function gitAction(body, button, opts = {}) {
   if (state.disconnected) { notify({ kind: 'info', title: 'echo is not reachable', detail: 'Nothing was changed. Try again once it reconnects.' }); return false }
@@ -3844,25 +3949,32 @@ function setInspector(tab) {
 // you ask for Git. Opening it on Commit with something staged puts the caret in the message.
 const gitOpen = () => $('.desk').classList.contains('git-open')
 const gitPinned = () => !!state.config.gitPinned
+let gitOpener = null
 function toggleGit(open = !gitOpen(), tab = '') {
   if (tab) setInspector(tab)
   if (open) revealCanvas()
+  const opener = open ? document.activeElement : null
+  if (open && !gitOpen()) gitOpener = opener
+  const hadFocus = !open && document.activeElement?.closest('#git-panel')
   $('.desk').classList.toggle('git-open', open)
   markRail()
+  syncGitScrim()
+  syncSheets(opener)
+  // Closing with focus inside the panel hands it back to whatever opened it (not to the top of the page).
+  if (hadFocus && !compact.matches) { if (gitOpener?.isConnected) gitOpener.focus({ preventScroll: true }); else document.activeElement?.blur() }
   if (open && $('#insp').dataset.insp === 'commit' && changeTally().staged.length) $('#commit-message').focus({ preventScroll: true })
-  if (!open && document.activeElement?.closest('#git-panel')) document.activeElement.blur()
 }
 // Layout settings: the Git panel docked or as a drawer, and which side each panel sits on.
 function applyLayout(changed = false) {
   const desk = $('.desk'), pinned = gitPinned()
-  desk.classList.toggle('pinned', pinned && !floatGit.matches)
   desk.classList.toggle('swap', !!state.config.swapPanels)
   desk.classList.toggle('no-rail', !state.config.showRail)
+  fitGit()
   document.body.classList.toggle('git-shown-rail', !!state.config.showRail)
   // Choosing pin opens the panel and unpinning closes it; loading the page leaves it collapsed, pinned or not.
   if (changed) desk.classList.toggle('git-open', pinned)
   $('#git-pin').setAttribute('aria-pressed', pinned)
-  $('#git-pin').title = pinned ? 'Unpin: open the Git panel as a drawer' : 'Pin the Git panel beside the review'
+  $('#git-pin').title = pinned ? 'Unpin: let the Git panel float when there is little room' : 'Always dock the Git panel beside the review'
   markRail()
   if (settingsOpen()) renderSettings()
 }
@@ -4249,7 +4361,7 @@ function fileMenu(i, anchor) {
   ], { align: 'end', label: 'File actions' })
 }
 $('#diff').addEventListener('click', e => {
-  if (e.target.closest('[data-empty="sync"]')) $('#sync').click()
+  if (e.target.closest('[data-empty="sync"]')) gitAction({ action: upstream() ? 'sync' : 'publish' })
   else if (e.target.closest('[data-empty="log"]')) setMode('log')
 })
 $('#diff').addEventListener('dblclick', e => {
@@ -4341,22 +4453,8 @@ $('#more-open').onclick = e => {
     { label: 'Command palette…', kbd: '⌘⇧P', run: () => openPalette('>') },
     { label: 'Switch repository…', kbd: '⌘⇧O', run: () => $('#repo').click() },
     { sep: true },
-    { label: 'Fetch all remotes', run: () => gitAction({ action: 'fetch' }, $('#sync')) },
+    { label: 'Fetch all remotes', run: () => gitAction({ action: 'fetch' }) },
   ], { align: 'end', label: 'More' })
-}
-
-// Sync is one button; fetching, pulling and pushing on their own live behind its caret.
-$('#sync-more').onclick = e => {
-  e.stopPropagation()
-  const s = state.status || {}
-  O.openMenu(e.currentTarget, [
-    { label: `Fetch all remotes${s.fetchedAt ? ` · last ${ago(s.fetchedAt)}` : ''}`, run: () => gitAction({ action: 'fetch' }, $('#sync')) },
-    // Without an upstream there is nothing to pull and a plain push fails; a detached HEAD offers fetch only.
-    ...(upstream() ? [
-      { label: 'Pull', run: () => gitAction({ action: 'pull' }, $('#sync')) },
-      { label: 'Push', run: () => gitAction({ action: 'push' }, $('#sync')) },
-    ] : s.tracking ? [{ label: 'Publish', run: () => gitAction({ action: 'publish' }, $('#sync')) }] : []),
-  ], { label: 'Sync' })
 }
 
 // View options: layout, view mode, whitespace, wrapping, word marks, and file filters.
@@ -4672,8 +4770,12 @@ $('#branches').addEventListener('contextmenu', e => {
   openRefMenu(row.dataset.ref, row.dataset.kind, row)
 })
 $('#branch').onclick = e => { e.stopPropagation(); toggleBranchPop() }
-$('#branch-copy').innerHTML = COPY_ICON
-$('#branch-copy').onclick = e => { e.stopPropagation(); copyRef(e.currentTarget) }
+$('#bp-copy').innerHTML = COPY_ICON
+$('#bp-copy').onclick = e => { e.stopPropagation(); copyRef(e.currentTarget) }
+$('#bp-acts').addEventListener('click', e => {
+  const b = e.target.closest('.bp-act')
+  if (b) gitAction({ action: b.id.slice(3) }, b)
+})
 $('#repo').onclick = e => { e.stopPropagation(); toggleRepoPop() }
 $('#repo-filter').oninput = () => { repoSel = 0; renderRepoPop() }
 $('#repo-filter').addEventListener('keydown', e => {
@@ -4699,34 +4801,30 @@ $('#repo-pop').addEventListener('click', e => {
 })
 $('#branch-filter').oninput = () => { branchSel = 0; renderBranchPop() }
 $('#branch-filter').addEventListener('keydown', e => {
-  // The combobox pattern, as in the repo popover: arrows move the highlight across every row
-  // (not only a lone match), and Enter opens the highlighted row's menu, so "type a name,
-  // Enter, Enter" still checks it out.
-  const rows = document.querySelectorAll('#branch-list .bp-row')
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  // Combobox: the filter keeps focus, arrows move the highlight, Enter switches to the row, ⌘Enter opens its menu.
+  const row = document.querySelectorAll('#branch-list .bp-row')[branchSel]
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setBranchSel(branchSel + (e.key === 'ArrowDown' ? 1 : -1)) }
+  else if (e.key === 'Enter' && row) {
     e.preventDefault()
-    if (!rows.length) return
-    branchSel = (branchSel + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length
-    renderBranchPop()
-  } else if (e.key === 'Enter') {
-    const row = rows[branchSel]
-    if (row) { e.preventDefault(); openRefMenu(row.dataset.ref, row.dataset.kind, row) }
+    if (mod(e)) openRefMenu(row.dataset.ref, row.dataset.kind, row.querySelector('.go'))
+    else checkoutRef(row.dataset.ref, row.dataset.kind)
   }
+})
+$('#branch-list').addEventListener('mousemove', e => {
+  const row = e.target.closest('.bp-row')
+  if (row && +row.dataset.i !== branchSel) setBranchSel(+row.dataset.i)
 })
 $('#branch-list').addEventListener('click', e => {
   const cp = e.target.closest('[data-copyref]')
   if (cp) return copyRef(cp)
   const row = e.target.closest('.bp-row')
-  if (row) openRefMenu(row.dataset.ref, row.dataset.kind, row)
+  if (!row) return
+  if (e.target.closest('[data-more]')) openRefMenu(row.dataset.ref, row.dataset.kind, e.target.closest('[data-more]'))
+  else checkoutRef(row.dataset.ref, row.dataset.kind)
 })
-$('#bp-new').onclick = async () => {
-  toggleBranchPop(false)
-  const name = await ask({ title: 'Name the new branch', ok: 'Create', html: '<p class="note">Starts from the current commit.</p>', input: { label: 'Branch name', placeholder: 'feature/name' } })
-  if (name) await gitAction({ action: 'branch:create', from: name })
-}
+$('#bp-new').onclick = newBranchHere
 document.addEventListener('click', e => {
   if (!e.target.isConnected || e.target.closest('.menu')) return
-  if (!$('#branch-pop').hidden && !e.target.closest('#branch-pop')) toggleBranchPop(false)
   if (!$('#repo-pop').hidden && !e.target.closest('#repo-pop')) toggleRepoPop(false)
   })
 // Only these two stash verbs are reachable from a row, whatever data-act the markup carries.
@@ -4892,8 +4990,60 @@ $('#refresh').onclick = refreshAll
 const touchRows = matchMedia('(pointer: coarse), (max-width: 520px)')
 touchRows.addEventListener('change', () => paintTreeWindow(true))
 const compact = matchMedia('(max-width: 700px)')
-const floatGit = matchMedia('(max-width: 980px)')
 let desktopTreeHidden = false
+// Docking (PLAN D14): the Git panel is a column while the review keeps 760px (480px when pinned), else it floats
+// below the review toolbar with a click-away scrim. Measured from the panels, so dragging and toggling re-fit.
+const DOCK_MIN = 760, DOCK_MIN_PINNED = 480
+const gitDocked = () => $('.desk').classList.contains('docked')
+function fitGit() {
+  const desk = $('.desk')
+  const tb = $('.review .toolbar').offsetHeight
+  desk.style.setProperty('--tb-h', tb + 'px')
+  let docks = false
+  if (!compact.matches) {
+    const tree = desk.classList.contains('no-tree') ? 0 : $('#tree-panel').offsetWidth
+    const room = desk.clientWidth - tree - $('#git-rail').offsetWidth - ($('#git-panel').offsetWidth || state.widths.git)
+    docks = room >= (gitPinned() ? DOCK_MIN_PINNED : DOCK_MIN)
+  }
+  desk.classList.toggle('docked', docks)
+  syncGitScrim()
+}
+const syncGitScrim = () => { $('#git-scrim').hidden = !(gitOpen() && !gitDocked() && !compact.matches) }
+new ResizeObserver(() => fitGit()).observe($('.desk'))
+new ResizeObserver(() => fitGit()).observe($('.review .toolbar'))
+$('#git-scrim').onclick = () => toggleGit(false)
+
+// A phone shows the sidebar or the Git panel as a full-height sheet: the review behind is inert, Tab stays inside,
+// and closing returns focus to whatever opened it.
+let sheet = { name: null, opener: null }
+function syncSheets(opener = null) {
+  const desk = $('.desk')
+  const want = !compact.matches ? null : !desk.classList.contains('no-tree') ? 'tree' : gitOpen() ? 'git' : null
+  if (want === sheet.name) return
+  const prev = sheet
+  sheet = { name: want, opener: want ? (prev.name ? prev.opener : opener || document.activeElement) : null }
+  $('.review').inert = !!want
+  for (const [name, el] of [['tree', $('#tree-panel')], ['git', $('#git-panel')]]) {
+    if (want === name) { el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true') }
+    else { el.removeAttribute('role'); el.removeAttribute('aria-modal') }
+  }
+  if (want) {
+    const el = want === 'tree' ? $('#tree-panel') : $('#git-panel')
+    requestAnimationFrame(() => (O.visibleFocusables(el).find(b => b.getAttribute('aria-selected') === 'true') || O.visibleFocusables(el)[0])?.focus({ preventScroll: true }))
+  } else if (prev.opener?.isConnected && (document.activeElement === document.body || prev.name && $(prev.name === 'tree' ? '#tree-panel' : '#git-panel').contains(document.activeElement))) {
+    prev.opener.focus({ preventScroll: true })
+  }
+}
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || !sheet.name) return
+  const el = sheet.name === 'tree' ? $('#tree-panel') : $('#git-panel')
+  if (O.topLayer()) return // a dialog above the sheet owns Tab
+  const items = O.visibleFocusables(el)
+  if (!items.length) return
+  e.preventDefault()
+  nextInDialog(items, document.activeElement, e.shiftKey)?.focus({ preventScroll: true })
+}, true)
+
 function syncDrawer() {
   const bd = $('#drawer-backdrop')
   if (bd) bd.hidden = !compact.matches || $('.desk').classList.contains('no-tree')
@@ -4903,22 +5053,29 @@ function fitPanes() {
   if (compact.matches) desktopTreeHidden = desk.classList.contains('no-tree')
   desk.classList.toggle('no-tree', compact.matches || desktopTreeHidden)
   syncDrawer()
+  fitGit()
+  syncSheets()
 }
 fitPanes()
 compact.addEventListener('change', fitPanes)
-floatGit.addEventListener('change', () => applyLayout())
 const toggleTree = () => {
+  const opener = document.activeElement
   if (compact.matches && gitOpen()) toggleGit(false)
   $('.desk').classList.toggle('no-tree')
   syncDrawer()
+  fitGit()
+  syncSheets(opener)
 }
 function revealCanvas() {
   if (compact.matches) $('.desk').classList.add('no-tree')
   syncDrawer()
+  fitGit()
+  syncSheets()
 }
 
 $('#drawer-backdrop').onclick = revealCanvas
 $('#tree-toggle').onclick = toggleTree
+$('#tree-close').onclick = revealCanvas
 $('#git-toggle').onclick = () => toggleGit()
 $('#git-close').onclick = () => toggleGit(false)
 $('#git-pin').onclick = () => { saveSetting({ gitPinned: !gitPinned() }); applyLayout(true) }
@@ -4963,8 +5120,7 @@ $('#trace').addEventListener('click', e => {
 
 // ---------- panel widths ----------
 // The desk grid reads --tree-w and --git-w, so a drag is one property write per frame. The widths are
-// global, like the theme, and the config keeps them. Below 1100px the tracks are fixed by the breakpoint
-// and the grips are hidden, because there is nothing there to drag.
+// global, like the theme, and the config keeps them. Double-click a grip to reset its width.
 const PANEL_RANGE = { tree: [180, 560], git: [220, 640] }
 // Whatever a panel is dragged to, the editor keeps this much room.
 const CENTER_MIN = 360
@@ -4979,13 +5135,14 @@ const applyWidths = () => {
     grip.setAttribute('aria-valuemax', PANEL_RANGE[side][1])
     grip.setAttribute('aria-valuenow', w)
   }
+  fitGit()
 }
 // A panel stops at its own range, and early rather than at that range if the editor needs the room.
 // The Git panel floats over the review, so only the rail beside it takes width from the sidebar.
 const clampWidth = (side, want) => {
   const [min, max] = PANEL_RANGE[side]
   const desk = $('.desk')
-  const other = (state.config.showRail ? 46 : 0) + (side === 'git' ? (desk.classList.contains('no-tree') ? 0 : state.widths.tree) : (gitPinned() && gitOpen() ? state.widths.git : 0))
+  const other = (state.config.showRail ? 46 : 0) + (side === 'git' ? (desk.classList.contains('no-tree') ? 0 : state.widths.tree) : (gitDocked() && gitOpen() ? state.widths.git : 0))
   const room = Math.max(min, $('.desk').clientWidth - other - CENTER_MIN)
   return Math.round(Math.max(min, Math.min(want, max, room)))
 }
@@ -5021,6 +5178,7 @@ const dragGrip = (side, e) => {
 for (const side of ['tree', 'git']) {
   const grip = $(`#grip-${side}`)
   grip.onpointerdown = e => dragGrip(side, e)
+  grip.ondblclick = () => { state.widths[side] = side === 'tree' ? 272 : 300; applyWidths(); scheduleWidthSave() } // back to the default width
   // A focused grip resizes with the arrow keys, so the panels are not mouse-only.
   grip.onkeydown = e => {
     const dir = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
@@ -5048,8 +5206,6 @@ $('#switch-branch').onclick = () => {
 }
 $('#create-branch').onclick = () => gitAction({ action: 'branch:create', from: $('#new-branch').value.trim() }).then(ok => { if (ok) $('#new-branch').value = '' })
 const upstream = () => { const t = state.status?.tracking; return !!(t && t.upstream && !t.gone) }
-$('#fetch').onclick = () => gitAction({ action: 'fetch' }, $('#fetch'))
-$('#sync').onclick = () => gitAction({ action: upstream() ? 'sync' : 'publish' }, $('#sync'))
 $('#pull').onclick = () => gitAction({ action: upstream() || !(state.status?.remotes || []).length ? 'pull' : 'publish' }, $('#pull'))
 $('#push').onclick = () => gitAction({ action: upstream() ? 'push' : 'publish' }, $('#push'))
 
@@ -5128,17 +5284,7 @@ $('#diff-collapse').onclick = () => {
 }
 document.querySelectorAll('.layout-switch button').forEach(b => b.onclick = () => setDiffMode(b.dataset.layout))
 for (const id of ['#diff-from', '#diff-to', '#diff-commit']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') loadDiff() })
-// Tab lists: the arrow keys move between tabs. Activation stays with Enter, Space and click,
-// because the tabs are buttons; this only gives keyboard users the way across that mouse users have.
-document.addEventListener('keydown', e => {
-  const tab = e.target.closest?.('[role="tab"]')
-  if (!tab || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
-  const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]:not(:disabled)')].filter(el => !el.closest('[hidden]'))
-  const i = tabs.indexOf(tab)
-  const j = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
-  e.preventDefault()
-  tabs[j]?.focus()
-})
+initTablists() // arrows move and activate, roving tabindex, aria-selected (web/tablist.js)
 let helpLayer = null
 const helpOpen = () => !!helpLayer && !helpLayer.closed
 const closeHelp = () => { O.closeLayer(helpLayer); helpLayer = null }
@@ -5147,6 +5293,7 @@ function openHelp() {
   helpLayer = O.openLayer($('#help'), { focus: () => $('#help [data-close]') })
 }
 $('#help-open').onclick = openHelp
+statusbar.set('help', { text: '?', label: 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)', side: 'right', order: 200, priority: 2, onClick: () => openHelp() })
 $('#help').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeHelp() })
 $('#gutter-base').onchange = () => {
   state.config.gutterBase = $('#gutter-base').value
@@ -5219,18 +5366,18 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && find.open && e.target.id === 'editor') { e.preventDefault(); closeFind(false); return }
   if (e.key === 'Escape' && e.target.id === 'editor' && state.returnTo && state.returnTo === activeTab()?.path) { e.preventDefault(); backToReview(); return }
-  // Keys inside the branch popup belong to its rows (Enter activates the focused one).
-  if (e.key !== 'Escape' && e.target.closest?.('#branch-pop')) return
-  if (e.key === 'Escape' && !$('#branch-pop').hidden) { e.preventDefault(); toggleBranchPop(false); $('#branch').focus(); return }
+  // Keys inside the branch popup belong to it (the overlay layer handles Esc and Tab).
+  if (e.target.closest?.('#branch-pop')) return
   if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && !typing(e)) {
     e.preventDefault()
     revealCanvas()
     $('#tree-toggle').focus()
     return
   }
+  // A floating Git panel is the topmost thing, so Esc closes it first; a docked, pinned one stays.
+  if (e.key === 'Escape' && gitOpen() && !(gitPinned() && gitDocked()) && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
   // One exit from a scoped review (a commit or a range): Esc and the chip's × both go back to where it was opened from.
   if (e.key === 'Escape' && state.mode === 'diff' && ['commit', 'range'].includes(scope()) && !typing(e) && !helpOpen()) { e.preventDefault(); exitScoped(); return }
-  if (e.key === 'Escape' && gitOpen() && !$('.desk').classList.contains('pinned') && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
   if (e.key === 'Escape') {
     const inRepo = !!e.target.closest?.('#repo-pop')
     toggleThemes(false); toggleRepoPop(false)
@@ -5437,8 +5584,9 @@ async function restoreView(s) {
 
 // Status messages that arrive while booting wait, so they cannot render over a half-restored page.
 let booting = true, pendingStatus = null
+const retryBoot = () => { banner.clear('boot'); booting = true; return boot() }
 async function boot() {
-  $('#queue').innerHTML = skelRows()
+  $('#queue').innerHTML = skelRows(undefined, 'Loading changes')
   $('#diff').innerHTML = skelDiffHTML()
   try {
     const [, status, remote] = await Promise.all([
@@ -5457,7 +5605,14 @@ async function boot() {
       booting = false
       await goTo(open[1])
     }
-  } catch (e) { setStatus(e.message, 'err') }
+    banner.clear('boot')
+  } catch (e) {
+    // Skeletons would pulse forever: say what failed and offer Retry.
+    $('#queue').innerHTML = errCardHTML('Couldn’t start echo', e.message)
+    $('#diff').innerHTML = `<div class="diff-empty">${errCardHTML('Couldn’t start echo', e.message)}</div>`
+    const b = SS.bootBanner(e.message)
+    banner.set('boot', { ...b, actions: b.actions.map(a => ({ ...a, run: () => BANNER_RUN[a.id]?.() })) })
+  }
   booting = false
   // A boot that failed before the status loaded has nothing true to save over the last session.
   if (state.status) sessionReady = true
@@ -5478,12 +5633,6 @@ T.initTools()
 G.init()
 TD.initTabDrag()
 boot()
-// Tabs are marked selected by the .on class alone; mirror it into aria-selected so screen readers hear the state.
-const tabSync = new MutationObserver(ms => ms.forEach(m => m.target.setAttribute('aria-selected', String(m.target.classList.contains('on')))))
-document.querySelectorAll('[role=tab]').forEach(b => {
-  b.setAttribute('aria-selected', String(b.classList.contains('on')))
-  tabSync.observe(b, { attributes: true, attributeFilter: ['class'] })
-})
 // Geist Mono can arrive after the first paint; the editor's measured character width and wrap
 // heights belong to whichever font was showing, so they are measured again once it is in.
 document.fonts?.ready.then(() => { charWidth = 0; edPadL = 0; edTabSize = 0; wrap.tab = null; if (state.mode === 'file') renderEditor() })

@@ -135,6 +135,9 @@ type GitStatus struct {
 	// LastDiscard is the newest discard snapshot that can still be restored.
 	LastDiscard *DiscardInfo `json:"lastDiscard,omitempty"`
 	Error       string       `json:"error,omitempty"`
+
+	// OpDetail names the source and step of the stopped Operation (see opstate.go).
+	OpDetail *OpDetail `json:"opDetail,omitempty"`
 }
 
 type gitRequest struct {
@@ -272,6 +275,7 @@ func (a *App) gitStatus() GitStatus {
 	status.Changes = pairRenames(status.Changes, renames)
 	status.Reverting = a.gitPathExists("REVERT_HEAD")
 	status.Operation = a.operationInProgress()
+	status.OpDetail = a.operationDetail(status.Operation)
 	a.fillRefs(&status)
 	return status
 }

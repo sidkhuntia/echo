@@ -55,8 +55,10 @@ button.branch {
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
-button.branch:hover { background: var(--hover); color: var(--fg); }
-button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1); margin-left: 2px; }
+button.branch:hover, button.branch[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1); margin-left: 2px; flex: none; }
+button.branch .br-ic { color: var(--meta); flex: none; }
+button.branch #branch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .track { display: inline-flex; gap: var(--sp-2); font: var(--fw-medium) var(--fs-1)/1 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .track .in { color: var(--info); }
@@ -64,12 +66,6 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
 .merged { font: var(--fw-regular) var(--fs-1)/1 var(--sans); color: var(--meta); white-space: nowrap; }
 .track .gone { color: var(--warn); font: var(--fw-regular) var(--fs-1)/1 var(--sans); }
 
-.crumbs .net { flex: none; gap: var(--sp-1); border-color: transparent; color: var(--muted); }
-.crumbs .net:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
-.crumbs .net .i { width: 14px; height: 14px; }
-#sync { color: var(--muted); }
-#sync.attn { color: var(--fg); }
-#sync-more { margin-left: calc(var(--sp-1) * -1); }
 .net-busy .net { pointer-events: none; opacity: .5; }
 .net-busy .net.busy { opacity: 1; }
 
@@ -128,7 +124,7 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
   gap: var(--sp-2);
 }
 .trace.idle { display: none; }
-.t-staged { flex: none; font: var(--fs-1) var(--sans); color: var(--meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.t-staged { display: none; flex: none; font: var(--fs-1) var(--sans); color: var(--meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .t-staged b { color: var(--fg-2); font-weight: var(--fw-medium); }
 .t-strip { flex: 1; min-width: 0; height: var(--row-h); display: flex; align-items: stretch; gap: var(--sp-0); overflow: clip; }
 .tseg {
@@ -232,16 +228,42 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
 .repo-foot #repo-home { display: none; text-decoration: none; }
 .repo-pop.in-ws .repo-foot #repo-home { display: flex; width: max-content; margin: 0 0 var(--sp-2); }
 
-/* branches popup and menus */
-.branch-pop { left: 60px; right: auto; width: 320px; }
+/* branch popover: a layer (overlay.js) with the remote state on top of a filterable list */
+.modal.pop-layer { display: block; padding: 0; background: transparent; backdrop-filter: none; animation: none; }
+.modal.pop-layer.closing { animation: none; }
+.branch-pop { position: absolute; top: 46px; left: 60px; right: auto; width: 380px; display: flex; flex-direction: column; overflow: hidden; padding: 0; max-height: min(560px, 80vh); }
+.bp-head { flex: none; display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3) var(--sp-3) var(--sp-2); border-bottom: 1px solid var(--border); font-size: var(--fs-1); color: var(--meta); font-variant-numeric: tabular-nums; }
+.bp-line { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.bp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2); font-weight: var(--fw-strong); color: var(--fg); }
+.bp-track, .bp-fetched { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-track { color: var(--fg-2); }
+.bp-acts { display: flex; gap: var(--sp-2); margin-top: var(--sp-2); }
+.bp-acts[hidden], .bp-act[hidden], .bp-why[hidden] { display: none; }
+.bp-act { flex: 1 1 auto; min-width: 0; justify-content: center; gap: var(--sp-1); padding: 0 var(--sp-2); white-space: nowrap; }
+.bp-act .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-act .i { width: 14px; height: 14px; flex: none; }
+.bp-why { margin: var(--sp-1) 0 0; line-height: 1.45; }
+.branch-pop #branch-filter { flex: none; width: auto; margin: var(--sp-2) var(--sp-3) var(--sp-1); }
+.branch-pop #branch-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 var(--sp-2) var(--sp-1); }
+.branch-pop h5 { margin: var(--sp-2) var(--sp-2) var(--sp-1); font-size: var(--fs-1); color: var(--meta); font-weight: var(--fw-medium); }
+.bp-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--border); font-size: var(--fs-1); color: var(--meta); }
+.bp-foot .th { width: auto; flex: none; }
+.bp-keys { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bp-keys kbd { padding: 0 var(--sp-1); }
 .bp-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--sans); font-size: var(--fs-1); }
-.bp-row .go { color: var(--faint); }
+.bp-row .go { border: 0; background: none; padding: 0 var(--sp-1); color: var(--faint); font: inherit; cursor: pointer; border-radius: var(--r-sm); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.bp-row.sel .go, .bp-row .go:hover { color: var(--fg); }
+.bp-row .go:hover { background: var(--hover); }
 .bp-more { padding: var(--sp-1) var(--sp-2) var(--sp-2) 30px; font-size: var(--fs-1); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+body.offline .bp-act { opacity: .45; cursor: not-allowed; }
+/* No repository: nothing to switch, compare or review, so those controls step aside. */
+.no-git-repo #branch, .no-git-repo .crumbs .sep, .no-git-repo [data-mode="log"], .no-git-repo #diff-bar { display: none; }
 
 /* Menus (.menu, .menu-item …) live in overlays.css, next to the modal layer that shares their focus rules. */
 
 .bref .nm { flex: 1; }
-.bref.current .nm { font-weight: 550; color: var(--fg); }
+.bref.current .nm { font-weight: var(--fw-medium); color: var(--fg); }
 .bref.current .nm::after { content: " ✓"; color: var(--accent); font-weight: 400; }
 .bref .bmore, .bref .bcopy, .bp-row .bcopy { opacity: 0; pointer-events: none; border: 0; background: none; color: var(--muted); padding: 0 var(--sp-1); border-radius: var(--r-sm); cursor: pointer; font-size: var(--fs-1); line-height: 18px; transition: opacity var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .bref .bcopy, .bp-row .bcopy { display: inline-grid; place-items: center; padding: 0 3px; }
@@ -265,11 +287,11 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
 }
 .desk.no-tree { --tree-c: 0px; }
 .desk.no-tree #tree-panel { visibility: hidden; }
-.desk.pinned.git-open { --git-c: var(--git-t); }
+.desk.docked.git-open { --git-c: var(--git-t); }
 #tree-panel { grid-area: 1 / 1; }
 .review { grid-area: 1 / 2; }
 .git-rail { grid-area: 1 / 4; }
-.desk.pinned #git-panel { grid-area: 1 / 3; }
+.desk.docked #git-panel { grid-area: 1 / 3; }
 
 .desk.swap { grid-template-columns: var(--rail-c) var(--git-c) minmax(0, 1fr) var(--tree-c); }
 .desk.no-rail { --rail-c: 0px; }
@@ -277,15 +299,19 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
 .desk.swap #tree-panel { grid-area: 1 / 4; border-right: 0; border-left: 1px solid var(--border); }
 .desk.swap .review { grid-area: 1 / 3; }
 .desk.swap .git-rail { grid-area: 1 / 1; border-left: 0; border-right: 1px solid var(--border); }
-.desk.swap.pinned #git-panel { grid-area: 1 / 2; border-left: 0; border-right: 1px solid var(--border); }
+.desk.swap.docked #git-panel { grid-area: 1 / 2; border-left: 0; border-right: 1px solid var(--border); }
 .desk.swap .sidebar .grip { right: auto; left: 0; }
 .desk.swap .inspector .grip { left: auto; right: 0; }
 
 .drawer-backdrop { display: none; }
 @media (max-width: 700px) { .drawer-backdrop:not([hidden]) { display: block; } }
 
+/* Floating (not enough room to dock): below the review toolbar, over the diff, with a click-away scrim. */
+.git-scrim { position: absolute; left: 0; right: 0; bottom: 0; top: var(--tb-h, var(--bar-h)); z-index: 7; background: color-mix(in oklch, var(--bg) 40%, transparent); }
+.git-scrim[hidden] { display: none; }
+.tree-close { display: none; }
 #git-panel {
-  position: absolute; top: var(--sp-2); bottom: var(--sp-2); right: calc(var(--rail-c) + var(--sp-2)); z-index: 8;
+  position: absolute; top: calc(var(--tb-h, var(--bar-h)) + var(--sp-2)); bottom: var(--sp-2); right: calc(var(--rail-c) + var(--sp-2)); z-index: 8;
   width: var(--git-t);
   border: 1px solid var(--border-2);
   border-radius: var(--r-lg);
@@ -295,7 +321,7 @@ button.branch::after { content: "▾"; color: var(--meta); font-size: var(--fs-1
 }
 .desk.swap #git-panel { right: auto; left: calc(var(--rail-c) + var(--sp-2)); transform: translateX(-8px); }
 .desk.git-open #git-panel { visibility: visible; opacity: 1; transform: none; transition: opacity var(--dur-mid) var(--ease-out), transform var(--dur-mid) var(--ease-out); }
-.desk.pinned #git-panel { position: relative; inset: auto; width: auto; border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; transform: none; transition: none; }
+.desk.docked #git-panel { position: relative; inset: auto; width: auto; border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; transform: none; transition: none; }
 
 #git-toggle { position: relative; }
 #git-toggle[aria-pressed="true"] { color: var(--fg); background: var(--sel-bg); }
@@ -413,15 +439,11 @@ body.resizing { cursor: col-resize; user-select: none; }
   font: var(--fs-1) var(--sans);
   color: var(--meta);
 }
-/* Hidden while connected; only surfaces an error indicator if the local SSE stream drops. */
-.live { display: none; width: 6px; height: 6px; border-radius: 50%; flex: none; }
-.live.off { display: inline-block; background: var(--del); }
 #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 #status.err { color: var(--del); }
 #status.ok { color: var(--add); }
 .pos { font: var(--fs-1) var(--sans); color: var(--meta); white-space: nowrap; }
 .pos b { color: var(--fg-2); font-weight: var(--fw-medium); }
-.console-help { display: none; }
 .vim-badge { margin-left: auto; margin-right: var(--sp-3); font: var(--fw-strong) var(--fs-1) var(--mono); color: var(--accent); }
 .vim-cmd { position: absolute; left: var(--sp-4); right: var(--sp-4); bottom: 2px; height: 24px; border: 0; background: var(--surface); color: var(--fg); font: var(--fs-1) var(--mono); padding: 0 var(--sp-2); border-radius: var(--r-sm); outline: 1px solid var(--accent); z-index: 5; }
 
