@@ -845,8 +845,14 @@ func loadConfig() Config {
 			_ = os.WriteFile(configPath()+".bad", data, 0o600)
 		}
 	}
+	// The editor's text is never smaller than the 13px floor; an older config with 11 or 12 is raised.
+	if cfg.FontSize < minFontSize {
+		cfg.FontSize = minFontSize
+	}
 	return cfg
 }
+
+const minFontSize = 13
 
 func saveConfig(cfg Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")

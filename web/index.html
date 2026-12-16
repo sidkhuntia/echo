@@ -49,18 +49,6 @@
       <button id="help-open" class="btn quiet icon" hidden title="Shortcuts (?)">?</button>
     </div>
   </div>
-  <div id="repo-pop" class="pop repo-pop" hidden>
-    <input id="repo-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Search open repositories" placeholder="Search open repositories" autocomplete="off" spellcheck="false">
-    <h5>Open in echo</h5>
-    <div id="repo-list" role="listbox" aria-label="Open repositories"></div>
-    <div class="repo-foot"><a id="repo-home" class="btn sm quiet" href="/">Workspace overview</a><span class="repo-more">Open another: run <code>echo-desk</code> in its folder<br></span><span class="faint"><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>↵</kbd> switch · <kbd>⌘↵</kbd> new tab</span>
-      <div class="repo-stop"><button class="btn sm quiet" data-repo-quit>Quit all echo processes</button></div>
-    </div>
-  </div>
-  <div id="theme-pop" class="pop" hidden>
-    <input id="theme-filter" class="field" aria-label="Search themes" placeholder="Search themes" autocomplete="off" spellcheck="false">
-    <div id="theme-list"></div>
-  </div>
 </header>
 <nav id="wsbar" class="wsbar" aria-label="Repositories in this workspace" hidden></nav>
 
@@ -359,20 +347,37 @@
     <div class="bp-foot"><button id="bp-new" class="th"><span class="ok" aria-hidden="true">＋</span>New branch…</button><span class="bp-keys"><kbd>↵</kbd> switch · <kbd>⌘↵</kbd> actions</span></div>
   </div>
 </div>
+<div id="repo-pop" class="modal pop-scrim" hidden>
+  <div class="pop-card repo-card" role="dialog" aria-modal="true" aria-label="Switch repository">
+    <input id="repo-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="repo-list" aria-label="Search open repositories" placeholder="Search open repositories" autocomplete="off" spellcheck="false">
+    <a id="repo-home" class="rs-row rs-home" href="/" hidden><span class="rs-ok" aria-hidden="true"><svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg></span><span class="rs-name"><b>Workspace overview</b><span class="rs-meta">every repository and change</span></span></a>
+    <div id="repo-list" class="rs-list" role="listbox" aria-label="Open repositories"></div>
+    <p class="rs-note">Open another repository by running <code>echo-desk</code> in its folder.</p>
+    <div class="rs-foot"><span><kbd>↑</kbd><kbd>↓</kbd> Choose</span><span><kbd>↵</kbd> Switch</span><span><kbd>⌘↵</kbd> New tab</span><span><kbd>Del</kbd> Stop</span></div>
+  </div>
+</div>
+<div id="theme-pop" class="modal pop-scrim" hidden>
+  <div class="pop-card theme-card" role="dialog" aria-modal="true" aria-label="Theme">
+    <input id="theme-filter" class="field" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="theme-list" aria-label="Search themes" placeholder="Search themes" autocomplete="off" spellcheck="false">
+    <div id="theme-list" class="rs-list" role="listbox" aria-label="Themes"></div>
+  </div>
+</div>
 
 <div id="palette" class="modal" hidden>
   <div class="palette-card" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="palette-head">
       <svg class="i palette-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
-      <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true" aria-autocomplete="list" aria-label="Go to file or run a command" placeholder="Go to file…" autocomplete="off" spellcheck="false">
+      <span id="palette-mode" class="pmode" data-mode="files" aria-hidden="true">Files</span>
+      <input id="palette-input" role="combobox" aria-controls="palette-list" aria-expanded="true" aria-autocomplete="list" aria-label="Search files and commands" placeholder="Go to file…" autocomplete="off" spellcheck="false">
     </div>
     <div id="palette-list" class="palette-list" role="listbox"></div>
     <div id="palette-foot" class="palette-foot">
-      <span id="palette-action" class="palette-action">Open file</span>
+      <span id="palette-foot-mode" class="palette-action">Files · type &gt; for commands</span>
       <span class="palette-hints">
         <span><kbd>↵</kbd> <span id="palette-primary-hint">Open</span></span>
         <span id="palette-alt-hint"><kbd>⌘↵</kbd> <span>View diff</span></span>
-        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+        <span class="ph-move"><kbd>↑</kbd><kbd>↓</kbd> Move</span>
+        <span class="ph-esc"><kbd>Esc</kbd> Close</span>
       </span>
     </div>
   </div>
@@ -395,51 +400,15 @@
 <div id="help" class="modal" hidden>
   <div class="modal-card ov-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <header class="modal-head"><div class="modal-titles"><h2 id="help-title" class="modal-title">Keyboard shortcuts</h2></div><button class="btn quiet icon modal-x" data-close aria-label="Close" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
-    <div class="modal-body"><dl class="keys">
-      <dt><kbd>⌘K</kbd> <kbd>⌘P</kbd></dt><dd>Go to file (recent files first)</dd>
-      <dt><kbd>⌘⇧P</kbd></dt><dd>Command palette: every action by name</dd>
-      <dt><kbd>⌘⌥T</kbd></dt><dd>Reopen the last closed tab</dd>
-      <dt><kbd>⌘D</kbd></dt><dd>Switch Review / Editor</dd>
-      <dt><kbd>⌘⇧O</kbd></dt><dd>Switch repository</dd>
-      <dt><kbd>⌘F</kbd></dt><dd>Find in the open file (<kbd>↵</kbd> next, <kbd>⇧↵</kbd> previous, <kbd>Esc</kbd> close)</dd>
-      <dt><kbd>⌘⇧F</kbd></dt><dd>Search file contents (a selection in the editor is the query)</dd>
-      <dt><kbd>⌘B</kbd></dt><dd>Toggle sidebar</dd>
-      <dt><kbd>⌘J</kbd></dt><dd>Open or close the Git drawer (<kbd>Esc</kbd> closes it too)</dd>
-      <dt><kbd>⌘⌥N</kbd></dt><dd>New file (beside the selected one)</dd>
-      <dt><kbd>⌘S</kbd></dt><dd>Save current file</dd>
-      <dt><kbd>⌘⇧V</kbd></dt><dd>Markdown: switch Preview / Edit</dd>
-      <dt><kbd>⌘↵</kbd></dt><dd>Commit (in the message box)</dd>
-      <dt><kbd>n</kbd> <kbd>p</kbd></dt><dd>Next / previous changed file</dd>
-      <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next / previous hunk</dd>
-      <dt><kbd>s</kbd> <kbd>u</kbd></dt><dd>Stage (and go to the next file) / unstage the current file</dd>
-      <dt><kbd>e</kbd></dt><dd>Edit the current hunk in the file (or double-click a line)</dd>
-      <dt><kbd>o</kbd></dt><dd>Open current file</dd>
-      <dt><kbd>Esc</kbd></dt><dd>In the editor: back to the review line you came from</dd>
-      <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>j</kbd> <kbd>k</kbd></dt><dd>In Log: previous / next commit</dd>
-      <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>↵</kbd></dt><dd>In History: move between commits, expand the focused one</dd>
-      <dt><kbd>↵</kbd></dt><dd>In Log: show the commit's diff (<kbd>Esc</kbd> comes back)</dd>
-      <dt><kbd>c</kbd></dt><dd>Review: add a note on the current hunk (or on the lines you picked)</dd>
-      <dt><kbd>⌘⌥M</kbd></dt><dd>Editor: add a note on the selected lines</dd>
-      <dt><kbd>⌘/</kbd></dt><dd>Editor: toggle comment</dd>
-      <dt><kbd>⌥↑</kbd> <kbd>⌥↓</kbd></dt><dd>Editor: move line (<kbd>⇧</kbd> duplicates)</dd>
-      <dt><kbd>⌘⇧K</kbd></dt><dd>Editor: delete line</dd>
-      <dt><kbd>⌘‑click</kbd> <kbd>F12</kbd></dt><dd>Editor: go to definition (needs the language's server on your Mac)</dd>
-      <dt><kbd>⌃-</kbd></dt><dd>Editor: go back from a definition</dd>
-      <dt><kbd>⌘⇧\</kbd></dt><dd>Editor: jump to the matching bracket</dd>
-      <dt><kbd>⌘⌥D</kbd> <kbd>⌘⇧L</kbd></dt><dd>Editor: add the next match as a cursor / select every match</dd>
-      <dt><kbd>⌘⌥↑</kbd> <kbd>⌘⌥↓</kbd></dt><dd>Editor: add a cursor above / below</dd>
-      <dt><kbd>⌘⌥F</kbd></dt><dd>Editor: find and replace</dd>
-      <dt><kbd>Tab</kbd> <kbd>⇧Tab</kbd></dt><dd>Editor: indent / outdent (<kbd>Ctrl-M</kbd> makes Tab move focus instead)</dd>
-      <dt><kbd>?</kbd></dt><dd>Show this card</dd>
-      <dt><kbd>⌘,</kbd></dt><dd>Settings</dd>
-      <dt><kbd>Esc</kbd></dt><dd>Close overlays</dd>
-    </dl></div>
+    <div class="help-search"><input id="help-search" class="field" type="search" placeholder="Search shortcuts" aria-label="Search shortcuts" autocomplete="off" spellcheck="false"></div>
+    <div id="help-body" class="modal-body help-body" tabindex="-1"></div>
     <footer class="modal-foot"><span class="modal-hint"><kbd>Esc</kbd> to close</span><span class="modal-actions"><button class="btn" data-open-settings>Settings <kbd>⌘,</kbd></button></span></footer>
   </div>
 </div>
 <div id="settings" class="modal" hidden>
   <div class="modal-card ov-panel settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-desc">
     <header class="modal-head"><div class="modal-titles"><h2 id="settings-title" class="modal-title">Settings</h2><p id="settings-desc" class="modal-desc">Shared by every repository</p></div><button class="btn quiet icon modal-x" data-close aria-label="Close" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
+    <div class="set-searchbar"><input id="settings-search" class="field" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></div>
     <div class="set-wrap">
     <nav class="set-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
       <button data-pane="appearance" class="on" role="tab">Appearance</button>
@@ -452,8 +421,8 @@
     <div class="set-body" tabindex="-1">
       <section class="set-sec" data-pane="appearance">
         <h4>Appearance</h4>
-        <div class="set-row"><span class="set-text"><b>Theme</b><small>System follows macOS: echo paper when light, echo ink when dark.</small></span></div>
-        <div id="set-themes" class="set-themes"></div>
+        <div class="set-block" data-kw="theme colour color dark light appearance"><span class="set-text"><b>Theme</b><small>System follows macOS: echo paper when light, echo ink when dark.</small></span>
+        <div id="set-themes" class="set-themes"></div></div>
       </section>
       <section class="set-sec" data-pane="layout" hidden>
         <h4>Layout</h4>
@@ -470,34 +439,38 @@
         <div class="set-row"><span class="set-text"><b>Diff layout</b><small>Stacked shows old and new lines in one column; split puts them side by side.</small></span>
           <span class="seg" role="group" aria-label="Diff layout"><button data-set="diffMode" data-val="unified">Stacked</button><button data-set="diffMode" data-val="split">Split</button></span></div>
         <label class="set-row"><span class="set-text"><b>Detect renames</b><small>Show a moved file as a rename instead of a deletion and a new file (staged renames).</small></span><span class="toggle"><input id="set-renames" type="checkbox" data-cfg="renames"><span class="sw"></span></span></label>
-        <label class="set-row"><span class="set-text"><b>Change trace</b><small>The chart in the title bar: one segment per changed file, one tick per hunk. Click a tick to jump to it.</small></span><span class="toggle"><input id="set-trace" type="checkbox" data-cfg="trace"><span class="sw"></span></span></label>
+        <label class="set-row"><span class="set-text"><b>Change map</b><small>A strip under the review toolbar: one segment per changed file, one tick per hunk. Click a tick to jump to it.</small></span><span class="toggle"><input id="set-trace" type="checkbox" data-cfg="trace"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Mark changed words</b><small>Highlight the words that differ inside a changed line.</small></span><span class="toggle"><input id="set-worddiff" type="checkbox" data-cfg="wordDiff"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Wrap long lines</b><small>In the editor and the diff, instead of scrolling sideways. For this session.</small></span><span class="toggle"><input id="word-wrap" type="checkbox"><span class="sw"></span></span></label>
       </section>
       <section class="set-sec" data-pane="editor" hidden>
         <h4>Editor</h4>
-        <div class="set-row"><span class="set-text"><b>Change bars compare against</b><small>HEAD draws staged lines hollow; the index shows only unstaged changes.</small></span>
-          <select id="gutter-base" class="field" aria-label="Change bars compare against"><option value="head">HEAD</option><option value="index">Index</option></select></div>
+        <h5 class="set-group">Display</h5>
         <div class="set-row"><span class="set-text"><b>Font size</b><small>The editor's text size. Line height stays fixed.</small></span>
           <select class="field" aria-label="Font size" data-cfg="fontSize" data-type="int"><option>13</option><option>14</option><option>15</option><option>16</option></select></div>
-        <div class="set-row"><span class="set-text"><b>Indentation</b><small>Auto follows what the file already uses.</small></span>
-          <span class="set-pair"><select class="field" aria-label="Indentation style" data-cfg="indent"><option value="auto">Auto</option><option value="spaces">Spaces</option><option value="tabs">Tabs</option></select><select class="field" aria-label="Tab size" data-cfg="tabSize" data-type="int"><option value="0">Detect</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></span></div>
-        <div class="set-row"><span class="set-text"><b>Ruler</b><small>A vertical line at this column.</small></span>
-          <select class="field" aria-label="Ruler column" data-cfg="ruler" data-type="int"><option value="0">None</option><option value="72">72</option><option value="80">80</option><option value="100">100</option><option value="120">120</option></select></div>
         <label class="set-row"><span class="set-text"><b>Show whitespace</b><small>Tabs and the spaces at the ends of lines, drawn faintly.</small></span><span class="toggle"><input type="checkbox" data-cfg="whitespace"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Indent guides</b><small>Vertical lines at each indentation level.</small></span><span class="toggle"><input type="checkbox" data-cfg="indentGuides"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Minimap</b><small>A thin overview of the file at the right edge.</small></span><span class="toggle"><input type="checkbox" data-cfg="minimap"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Sticky scroll</b><small>Keep the enclosing function and class headers at the top while you scroll.</small></span><span class="toggle"><input type="checkbox" data-cfg="sticky"><span class="sw"></span></span></label>
+        <div class="set-row"><span class="set-text"><b>Ruler</b><small>A vertical line at this column.</small></span>
+          <select class="field" aria-label="Ruler column" data-cfg="ruler" data-type="int"><option value="0">None</option><option value="72">72</option><option value="80">80</option><option value="100">100</option><option value="120">120</option></select></div>
+        <div class="set-row"><span class="set-text"><b>Change bars compare against</b><small>HEAD draws staged lines hollow; the index shows only unstaged changes.</small></span>
+          <select id="gutter-base" class="field" aria-label="Change bars compare against"><option value="head">HEAD</option><option value="index">Index</option></select></div>
+        <h5 class="set-group">Typing</h5>
+        <div class="set-row"><span class="set-text"><b>Indentation</b><small>Auto follows what the file already uses.</small></span>
+          <span class="set-pair"><select class="field" aria-label="Indentation style" data-cfg="indent"><option value="auto">Auto</option><option value="spaces">Spaces</option><option value="tabs">Tabs</option></select><select class="field" aria-label="Tab size" data-cfg="tabSize" data-type="int"><option value="0">Detect</option><option value="2">2</option><option value="4">4</option><option value="8">8</option></select></span></div>
         <label class="set-row"><span class="set-text"><b>Close brackets and quotes</b><small>Typing ( [ { or a quote adds its partner.</small></span><span class="toggle"><input type="checkbox" data-cfg="autoClose"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>Highlight other uses of a word</b><small>Mark the word under the caret wherever it appears on screen.</small></span><span class="toggle"><input type="checkbox" data-cfg="occurrences"><span class="sw"></span></span></label>
+        <label class="set-row"><span class="set-text"><b>Vim mode</b><small>Modal editing in the editor: motions, operators, visual mode, <kbd>.</kbd> repeat, <kbd>/</kbd> search and <kbd>:w</kbd> <kbd>:q</kbd>. <kbd>j</kbd> and <kbd>k</kbd> still scroll when the editor is not focused.</small></span><span class="toggle"><input id="vim-mode" type="checkbox"><span class="sw"></span></span></label>
+        <h5 class="set-group">Saving</h5>
         <label class="set-row"><span class="set-text"><b>Trim trailing whitespace on save</b></span><span class="toggle"><input type="checkbox" data-cfg="trimTrailing"><span class="sw"></span></span></label>
         <label class="set-row"><span class="set-text"><b>End files with a newline on save</b></span><span class="toggle"><input type="checkbox" data-cfg="finalNewline"><span class="sw"></span></span></label>
         <div class="set-row"><span class="set-text"><b>Autosave</b><small>Off saves only with ⌘S.</small></span>
           <select class="field" aria-label="Autosave" data-cfg="autosave"><option value="off">Off</option><option value="delay">After a pause</option><option value="blur">When focus leaves</option></select></div>
+        <h5 class="set-group">Tools</h5>
         <div class="set-row"><span class="set-text"><b>Open in</b><small>The editor the Open in… button and menus use. It must be on your PATH.</small></span>
           <select class="field" aria-label="Open in" data-cfg="externalEditor"><option value="">System default</option><option value="code">VS Code</option><option value="cursor">Cursor</option><option value="zed">Zed</option><option value="subl">Sublime Text</option></select></div>
         <label class="set-row"><span class="set-text"><b>Inline blame</b><small>Who last changed the caret line, shown at the end of it.</small></span><span class="toggle"><input id="inline-blame" type="checkbox"><span class="sw"></span></span></label>
-        <label class="set-row"><span class="set-text"><b>Vim mode</b><small>Modal editing in the editor: motions, operators, visual mode, <kbd>.</kbd> repeat, <kbd>/</kbd> search and <kbd>:w</kbd> <kbd>:q</kbd>. <kbd>j</kbd> and <kbd>k</kbd> still scroll when the editor is not focused.</small></span><span class="toggle"><input id="vim-mode" type="checkbox"><span class="sw"></span></span></label>
       </section>
       <section class="set-sec lsp-sec" data-pane="languages" hidden>
         <h4>Languages</h4>

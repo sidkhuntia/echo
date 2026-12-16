@@ -397,3 +397,18 @@ func TestWithinRootFailsClosedOnLoopRoot(t *testing.T) {
 		t.Errorf("safePath with a nonexistent test root: %v", err)
 	}
 }
+
+func TestLoadConfigRaisesSmallFontSize(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(configPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]int{`{"fontSize":11}`: 13, `{"fontSize":12}`: 13, `{"fontSize":0}`: 13, `{"fontSize":15}`: 15} {
+		if err := os.WriteFile(configPath(), []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadConfig().FontSize; got != want {
+			t.Errorf("%s: fontSize %d, want %d", in, got, want)
+		}
+	}
+}

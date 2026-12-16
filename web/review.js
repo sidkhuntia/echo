@@ -507,6 +507,12 @@ export function openNoteById(id) {
 }
 
 // ---------- keys in the review ----------
+// e (and the palette's "Expand context around hunk"): show a little more around the current hunk.
+export function expandCurrent() {
+  const s = ctx.state, f = s.diffFiles[s.current]
+  if (f && s.hunk >= 0) expandAround(f, s.hunk)
+}
+
 // s, u and d act on the current hunk and move to the next hunk that can still be acted on; c writes a note on it,
 // e shows a little more around it. Returns true when the key was handled here.
 export function handleKey(e) {

@@ -20,7 +20,9 @@ import { recordSave, serializeSaves, isSaving } from './editing.js'
 import * as Rp from './replace.js'
 import * as Pv from './preview.js'
 import * as FO from './fileops.js'
-import { commands } from './commands.js'
+import { commands, shortcutGroups, kbdFor, keycaps } from './commands.js'
+import * as P from './palette.js'
+import * as St from './settings.js'
 import { wordRanges, pairRuns, injectMarks } from './wordiff.js'
 import { layoutGraph, graphWidth, graphSVG, railSVG, LOG_H, HIST_H, capRefs, graphOverflow } from './graph.js'
 import { BASE, WS_ID, withBase, storeKey, esc } from './base.js'
@@ -1349,6 +1351,17 @@ function setDiffMode(m) {
 
 // ---------- jump between review and editor ----------
 // The editor opens on the double-clicked line; line numbers only match the file when the diff's new side is the working tree.
+// o in Review: open the file in the editor at the current hunk's first changed line (e expands context instead).
+function openCurrentHunk() {
+  const f = state.diffFiles[state.current]
+  if (!f || f.isDeleted) return
+  const sec = $(`#diff .dfile[data-i="${state.current}"]`)
+  const h = f.hunks[state.hunk >= 0 ? state.hunk : +(sec?.querySelector('.hunk.current') || sec?.querySelector('.hunk'))?.dataset.h]
+  const first = h?.lines.find(l => l.t === 'add' || l.t === 'del')
+  if (first) openAtLine(f.path, first.n ?? first.at)
+  else openFile(f.path, { fromReview: true })
+}
+
 function openAtLine(path, line) {
   openFile(path, { line: EDITABLE.includes(scope()) ? line : 0, fromReview: true })
 }
@@ -2930,16 +2943,28 @@ let repos = [], repoSel = 0, repoState = 'loading' // 'loading', 'ok', or the lo
 // Keys: ws:<id> is a repository of this workspace, p:<port> is another echo process's
 // single repository, pr:<port>:<id> is a repository inside another workspace process.
 const hereKey = () => BASE ? 'ws:' + WS_ID : 'p:' + location.port
-async function toggleRepoPop(open = $('#repo-pop').hidden) {
-  $('#repo-pop').hidden = !open
-  $('#repo-pop').classList.toggle('in-ws', !!BASE)
-  $('#repo').classList.toggle('open', open)
-  if (!open) return
+// Anchors a popover card under its trigger: left edge (or right edge) aligned, inside the viewport.
+function placePop(scrim, trigger, side = 'start') {
+  const r = trigger.getBoundingClientRect(), card = scrim.querySelector('.pop-card')
+  card.style.marginTop = Math.round(r.bottom + 4) + 'px'
+  if (side === 'end') { card.style.marginRight = Math.max(8, Math.round(innerWidth - r.right)) + 'px'; card.style.marginLeft = '' }
+  else { card.style.marginLeft = Math.max(8, Math.round(r.left)) + 'px'; card.style.marginRight = '' }
+}
+
+// The switcher is a layer (inert page behind, Tab trapped, Esc, focus back to the opener), anchored under the repository button.
+let repoLayer = null
+const repoPopOpen = () => !!repoLayer && !repoLayer.closed
+async function toggleRepoPop(open = !repoPopOpen()) {
+  if (!open) return void (repoPopOpen() && O.closeLayer(repoLayer))
+  if (repoPopOpen()) return
   toggleThemes(false)
   toggleBranchPop(false)
+  $('#repo-pop').classList.toggle('in-ws', !!BASE)
+  placePop($('#repo-pop'), $('#repo'), 'start')
+  $('#repo').classList.add('open')
   $('#repo-filter').value = ''
-  $('#repo-filter').focus()
   repos = []; repoSel = 0; repoState = 'loading' // no stale rows from the last open
+  repoLayer = O.openLayer($('#repo-pop'), { focus: () => $('#repo-filter'), onClose: () => { repoLayer = null; $('#repo').classList.remove('open') } })
   renderRepoPop()
   try {
     // Every repository open in echo: this workspace's own, then every repository in every
@@ -2948,11 +2973,16 @@ async function toggleRepoPop(open = $('#repo-pop').hidden) {
     const own = BASE ? (await api('/ws/repos')).repos.map(r => ({ key: 'ws:' + r.id, group: 'own', root: r.root, branch: r.branch, changes: wsChanged(r), port: +location.port })) : []
     repos = own.concat(expandProcs(procs))
     repoState = 'ok'
-  } catch (e) { setStatus(e.message, 'err'); repos = []; repoState = e.message || 'failed' }
+  } catch (e) { notify({ kind: 'error', title: 'Could not list repositories', detail: e.message }); repos = []; repoState = e.message || 'failed' }
+  // The repository you are in is always a row, even if the process registry has not caught up with it yet.
+  if (repoState === 'ok' && !repos.some(r => r.key === hereKey())) {
+    const st = state.status || {}
+    repos.unshift({ key: hereKey(), group: BASE ? 'own' : 'solo', root: st.root || '', branch: st.branch || '', changes: state.changes.size, port: +location.port })
+  }
   // Start on the first other repository, so ⌘⇧O then Enter hops away like an app switcher
   // (unless the user already typed a filter, which has its own first match).
   if (!$('#repo-filter').value) repoSel = Math.max(0, repos.findIndex(r => r.key !== hereKey()))
-  if (!$('#repo-pop').hidden) renderRepoPop()
+  if (repoPopOpen()) renderRepoPop()
 }
 
 // expandProcs turns sibling processes into switcher rows: one row for a single repository,
@@ -2986,31 +3016,32 @@ const repoMatches = () => {
 function renderRepoPop() {
   const here = hereKey(), list = repoMatches()
   repoSel = Math.min(repoSel, Math.max(0, list.length - 1))
-  const row = (r, i) => `<div class="th rp-row ${r.key === here ? 'on' : ''} ${i === repoSel ? 'sel' : ''}" role="option" id="rp-opt-${i}" aria-selected="${i === repoSel}" data-key="${esc(r.key)}" data-i="${i}" title="${esc(r.root)}">
-    <span class="ok">${r.key === here ? '✓' : ''}</span>
-    <span class="rp-main"><span class="nm"><b>${esc(basename(r.root))}</b>${r.branch ? `<span class="meta">${esc(r.branch)}</span>` : ''}</span></span>
-    <span class="rp-end">${r.changes ? `<span class="rp-n" title="${r.changes} changed files">${r.changes}</span>` : ''}${r.group === 'solo' ? `<span class="port">:${r.port}</span><button class="rp-stop" data-repo-stop="${r.port}" title="Stop this echo process">Stop</button>` : ''}</span></div>`
-  // Groups in first-seen order: this workspace's own repositories, single repositories
-  // ("Elsewhere" outside this workspace), and one heading per outside workspace.
+  const row = (r, i) => {
+    const cur = r.key === here
+    const state_ = r.changes ? `<span class="rs-n" title="${r.changes} changed ${r.changes === 1 ? 'file' : 'files'}">${r.changes} changed</span>` : '<span class="rs-n zero">Clean</span>'
+    return `<div class="rs-row ${cur ? 'on' : ''} ${i === repoSel ? 'sel' : ''}" role="option" id="rp-opt-${i}" aria-selected="${i === repoSel}" ${cur ? 'aria-current="true"' : ''} data-key="${esc(r.key)}" data-i="${i}" title="${esc(r.root)}">
+    <span class="rs-ok" aria-hidden="true">${cur ? CHECK_SVG : ''}</span>
+    <span class="rs-name"><b>${esc(basename(r.root) || r.root || 'This repository')}</b>${r.branch ? `<span class="rs-meta">${esc(r.branch)}</span>` : ''}</span>
+    <span class="rs-end">${state_}${r.group === 'solo' && !cur ? `<button class="rs-stop" data-repo-stop="${r.port}" tabindex="-1" aria-label="Stop ${esc(basename(r.root))}" title="Stop this echo process">Stop</button>` : ''}</span></div>`
+  }
+  // One heading per group, in first-seen order: this workspace, other repositories, and each outside workspace.
   const seen = new Set()
   let html = ''
   list.forEach((r, i) => {
     if (!seen.has(r.group)) {
       seen.add(r.group)
-      if (r.group === 'own') html += `<h5 class="rp-h">In this workspace</h5>`
-      else if (r.group === 'solo' && BASE) html += `<h5 class="rp-h">Elsewhere</h5>`
-      else if (r.group.startsWith('ext:')) {
-        const port = r.port, ws = basename(r.wsRoot || '')
-        html += `<h5 class="rp-h rp-gh"><span>${esc(ws)} <span class="port">:${port}</span></span><button class="rp-stop" data-repo-stop="${port}" title="Stop this workspace's echo process">Stop</button></h5>`
-      }
+      if (r.group === 'own') html += `<h5 class="rs-h">This workspace</h5>`
+      else if (r.group === 'solo') html += `<h5 class="rs-h">${BASE ? 'Elsewhere' : 'Open repositories'}</h5>`
+      else if (r.group.startsWith('ext:')) html += `<h5 class="rs-h rs-gh"><span>${esc(basename(r.wsRoot || ''))} <span class="rs-meta">workspace · :${r.port}</span></span><button class="rs-stop" data-repo-stop="${r.port}" tabindex="-1" title="Stop this workspace's echo process">Stop</button></h5>`
     }
     html += row(r, i)
   })
   $('#repo-list').innerHTML = html
-    || (repos.length ? '<div class="bp-more faint">No open repository matches.</div>'
+    || (repos.length ? '<div class="rs-empty">No open repository matches.</div>'
       : repoState === 'loading' ? skelRows([64, 48, 74])
-      : repoState === 'ok' ? '<div class="bp-more faint">No open repositories.</div>'
+      : repoState === 'ok' ? '<div class="rs-empty">No open repositories.</div>'
       : errCardHTML('Could not list repositories', repoState))
+  $('#repo-home').hidden = !BASE
   if (list.length) $('#repo-filter').setAttribute('aria-activedescendant', 'rp-opt-' + repoSel)
   else $('#repo-filter').removeAttribute('aria-activedescendant')
   $('#repo-list .sel')?.scrollIntoView({ block: 'nearest' })
@@ -3037,11 +3068,11 @@ async function stopRepo(port, all) {
   const isWS = !!found?.wsRoot
   const what = all ? 'every echo process' : basename(found?.wsRoot || found?.root || '')
   const n = isWS ? repos.filter(r => r.port === port).length : 0
-  const ok = await ask({ title: all ? 'Stop every echo process' : `Stop ${what}`, kicker: 'stops echo', tone: 'danger', ok: 'Stop', html: `<p>${all ? 'Every repository open in echo will stop.' : isWS ? `<b>${esc(what)}</b>’s echo process will stop (${n} ${n === 1 ? 'repository' : 'repositories'}).` : `<b>${esc(what)}</b>’s echo process will stop.`}</p><p class="note">Running work is finished first. Reopen a repository with the <code>echo</code> command in its folder.</p>` })
+  const ok = await ask({ title: all ? 'Stop every echo process' : `Stop ${what}`, tone: 'danger', ok: 'Stop', html: `<p>${all ? 'Every repository open in echo will stop.' : isWS ? `<b>${esc(what)}</b>’s echo process will stop (${n} ${n === 1 ? 'repository' : 'repositories'}).` : `<b>${esc(what)}</b>’s echo process will stop.`}</p><p class="note">Running work is finished first. Reopen a repository with the <code>echo</code> command in its folder.</p>` })
   if (!ok) return
   let res
-  try { res = await post(BASE ? '/ws/shutdown' : '/api/shutdown', { port: all ? 0 : port, all }) } catch (e) { return setStatus(e.message, 'err') }
-  if (all) return res?.failed?.length ? setStatus(`echo is stopping, but still running on port ${res.failed.join(', ')}`, 'err') : setStatus('echo is stopping.', 'ok')
+  try { res = await post(BASE ? '/ws/shutdown' : '/api/shutdown', { port: all ? 0 : port, all }) } catch (e) { return void notify({ kind: 'error', title: 'Could not stop echo', detail: e.message }) }
+  if (all) return res?.failed?.length ? void notify({ kind: 'error', title: 'echo is stopping, but not everywhere', detail: `Still running on port ${res.failed.join(', ')}` }) : void notify({ kind: 'info', title: 'echo is stopping' })
   if (port === +location.port) {
     // This tab's own repository is gone: hop to another open one, or close the tab if none is left.
     const next = repos.find(r => r.port && r.port !== port)
@@ -3771,21 +3802,10 @@ async function gitAction(body, button, opts = {}) {
 }
 
 // ---------- palette ----------
-// Subsequence match; consecutive letters and letters at word starts score higher.
-function fuzzy(q, s) {
-  const lower = s.toLowerCase()
-  const hits = []
-  let score = 0, from = 0, prev = -2
-  for (const ch of q) {
-    const at = lower.indexOf(ch, from)
-    if (at < 0) return null
-    score += 1 + (at === prev + 1 ? 4 : 0) + (at === 0 || '/-_. '.includes(s[at - 1]) ? 3 : 0)
-    hits.push(at); prev = at; from = at + 1
-  }
-  if (hits[0] > s.lastIndexOf('/')) score += 6
-  return { score: score - s.length * 0.02, hits }
-}
-
+// Two modes: Files (go to a file, and commands whose title matches) and Commands (the whole registry). The mode is
+// a token left of the input; the input never holds the ">" itself. Matching and ranking live in palette.js.
+const CHECK_SVG = '<svg class="i" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>'
+const keycapsHTML = k => keycaps(k).map(chord => chord.map(c => `<kbd>${esc(c)}</kbd>`).join('')).join(' ')
 function highlightHits(s, hits) {
   const set = new Set(hits)
   return [...s].map((ch, i) => set.has(i) ? `<mark>${esc(ch)}</mark>` : esc(ch)).join('')
@@ -3798,83 +3818,64 @@ const paletteOpen = () => !!paletteLayer && !paletteLayer.closed
 async function openPalette(initial = '') {
   const el = $('#palette')
   if (!paletteOpen()) paletteLayer = O.openLayer(el, { focus: () => $('#palette-input'), backdrop: false, requestClose: closePalette, onClose: () => { paletteLayer = null } })
-  $('#palette-input').value = initial
+  state.palette = { items: [], sel: 0, mode: initial.startsWith('>') ? 'commands' : 'files', more: 0 }
+  $('#palette-input').value = initial.replace(/^>\s*/, '')
   renderPalette()
   $('#palette-input').focus()
   // Open at once so keys typed meanwhile land in the palette; repaint when a stale tree arrives.
   if (state.treeStale) ensureTree().then(() => { if (paletteOpen()) renderPalette(state.palette.items[state.palette.sel]?.p) })
 }
 
+function setPaletteMode(mode) {
+  state.palette.mode = mode
+  renderPalette()
+}
+
 function renderPalette(keepPath) {
-  const raw = $('#palette-input').value
-  $('#palette-input').placeholder = raw.startsWith('>') ? 'Run a command…' : 'Go to file…  (type > for commands)'
-  if (raw.startsWith('>')) {
-    const q = raw.slice(1).trim().toLowerCase().replace(/\s+/g, '')
-    const items = commands()
-      .map(c => { if (!q) return { cmd: c, hits: [], score: 0, sec: c.group }; const m = fuzzy(q, c.title); return m && { cmd: c, hits: m.hits, score: m.score, sec: 'Commands' } })
-      .filter(Boolean)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 60)
-    state.palette = { items, sel: 0 }
-    return paintPalette()
+  const input = $('#palette-input')
+  // A ">" typed first turns the box into command search; it is never kept in the field.
+  if (state.palette.mode === 'files' && input.value.startsWith('>')) { input.value = input.value.slice(1).replace(/^\s+/, ''); state.palette.mode = 'commands' }
+  const mode = state.palette.mode, raw = input.value
+  input.placeholder = mode === 'commands' ? 'Run a command…' : 'Go to file…'
+  $('#palette-mode').textContent = mode === 'commands' ? 'Commands' : 'Files'
+  $('#palette-mode').dataset.mode = mode
+  let res
+  if (mode === 'commands') res = P.commandItems({ commands: commands(), raw })
+  else {
+    // Files and change maps are replaced as a unit when a new snapshot arrives.
+    if (state.pathTree !== state.tree || state.pathChanges !== state.changes) {
+      state.pathTree = state.tree
+      state.pathChanges = state.changes
+      state.paths = [...new Set([...state.changes.keys(), ...state.tree.map(f => f.path)])]
+    }
+    res = P.fileItems({ paths: state.paths, changed: state.changes, recent: state.recent, raw, commands: raw.trim() ? commands() : [] })
   }
-  const q = raw.trim().toLowerCase().replace(/\s+/g, '')
-  // Files and change maps are replaced as a unit when a new snapshot arrives.
-  if (state.pathTree !== state.tree || state.pathChanges !== state.changes) {
-    state.pathTree = state.tree
-    state.pathChanges = state.changes
-    state.paths = [...new Set([...state.changes.keys(), ...state.tree.map(f => f.path)])]
-  }
-  const paths = state.paths
-  let items
-  if (!q) {
-    // Grouped sections: Recent, Changed files, then Files.
-    const recent = state.recent.filter(p => paths.includes(p))
-    const recentSet = new Set(recent)
-    const changed = paths.filter(p => !recentSet.has(p) && state.changes.has(p))
-    const rest = paths.filter(p => !recentSet.has(p) && !state.changes.has(p))
-    items = [
-      ...recent.map(p => ({ p, hits: [], recent: true, sec: 'Recent' })),
-      ...changed.map(p => ({ p, hits: [], sec: 'Changed' })),
-      ...rest.slice(0, 60).map(p => ({ p, hits: [], sec: 'Files' })),
-    ].slice(0, 60)
-  } else {
-    items = paths
-      .map(p => { const m = fuzzy(q, p); return m && { p, hits: m.hits, score: m.score + (state.changes.has(p) ? 2 : 0) + (state.recent.includes(p) ? 1.5 : 0), sec: 'Files' } })
-      .filter(Boolean)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 60)
-  }
-  state.palette = { items, sel: keepPath ? Math.max(0, items.findIndex(it => it.p === keepPath)) : 0 }
+  const sel = keepPath ? Math.max(0, res.items.findIndex(it => it.p === keepPath)) : 0
+  state.palette = { items: res.items, sel, mode, more: res.more || 0, raw }
   paintPalette()
 }
 
+// The footer says which mode this is and which keys work now. It never repeats the highlighted row.
 function syncPaletteFoot() {
-  const it = state.palette.items[state.palette.sel]
-  const act = $('#palette-action'), pri = $('#palette-primary-hint'), alt = $('#palette-alt-hint')
-  if (!act || !pri || !alt) return
-  if (!it) {
-    act.textContent = 'No match'
-    pri.textContent = 'Open'
-    alt.hidden = true
-    return
-  }
-  if (it.cmd) {
-    act.textContent = it.cmd.title
-    pri.textContent = 'Run'
-    alt.hidden = true
-  } else {
-    const changed = state.changes.has(it.p)
-    act.textContent = `Open ${basename(it.p)}`
+  const p = state.palette, it = p.items[p.sel]
+  const mode = $('#palette-foot-mode'), pri = $('#palette-primary-hint'), alt = $('#palette-alt-hint')
+  if (!mode || !pri || !alt) return
+  mode.textContent = p.mode === 'commands' ? 'Commands · Backspace for files' : 'Files · type > for commands'
+  alt.hidden = true
+  if (!it) { pri.parentElement.hidden = true; return }
+  pri.parentElement.hidden = false
+  if (it.cmd) pri.textContent = 'Run'
+  else {
     pri.textContent = 'Open'
     alt.hidden = false
-    alt.querySelector('span').textContent = changed ? 'View diff' : 'Open to side'
+    alt.querySelector('span').textContent = state.changes.has(it.p) ? 'View diff' : 'Open to side'
   }
 }
 
-function movePalette(delta) {
-  const p = state.palette
-  const next = Math.max(0, Math.min(p.items.length - 1, p.sel + delta))
+function movePalette(delta, page = false) {
+  const p = state.palette, n = p.items.length
+  if (!n) return
+  const next = page ? P.pageIndex(p.sel, delta, n) : P.wrapIndex(p.sel, delta, n)
   if (next === p.sel) return
   const old = $('#pitem-' + p.sel), row = $('#pitem-' + next)
   old?.classList.remove('sel')
@@ -3888,24 +3889,30 @@ function movePalette(delta) {
 }
 
 function paintPalette() {
-  const { items, sel } = state.palette
+  const { items, sel, more, mode, raw = '' } = state.palette
   let html = '', curSec = ''
   items.forEach((it, i) => {
     if (it.sec && it.sec !== curSec) {
       curSec = it.sec
       html += `<div class="pgroup" role="presentation">${esc(curSec)}</div>`
     }
+    const cls = `pitem ${it.cmd ? 'cmd' : ''} ${i === sel ? 'sel' : ''}`, at = `role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"`
     if (it.cmd) {
-      html += `<div class="pitem cmd ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${highlightHits(it.cmd.title, it.hits)}</span><i>${it.sec === it.cmd.group ? '' : esc(it.cmd.group)}</i>${it.cmd.kbd ? `<kbd>${esc(it.cmd.kbd)}</kbd>` : ''}</div>`
+      html += `<div class="${cls}" ${at}><span class="pname">${highlightHits(it.cmd.title, it.hits)}</span>${it.sec ? '' : `<i>${esc(it.cmd.group)}</i>`}${it.cmd.kbd ? `<span class="pkeys">${keycapsHTML(it.cmd.kbd)}</span>` : ''}</div>`
       return
     }
     const c = state.changes.get(it.p)
     const cut = it.p.lastIndexOf('/') + 1
     const name = highlightHits(it.p.slice(cut), it.hits.filter(h => h >= cut).map(h => h - cut))
     const dir = highlightHits(it.p.slice(0, cut), it.hits.filter(h => h < cut))
-    html += `<div class="pitem ${i === sel ? 'sel' : ''}" role="option" id="pitem-${i}" aria-selected="${i === sel}" data-i="${i}"><span>${name}</span><i>${dir}</i>${it.recent ? '<em class="recent-tag">Recent</em>' : ''}${c ? codeTag(c) : ''}</div>`
+    html += `<div class="${cls}" ${at}><span class="pname">${name}</span><i>${dir}</i>${c ? codeTag(c) : ''}</div>`
   })
-  $('#palette-list').innerHTML = html || '<div class="empty">No match.</div>'
+  if (more) html += `<div class="pmore" role="presentation">${more} more files. Keep typing to narrow them.</div>`
+  if (!items.length) {
+    const m = P.emptyMessage({ mode, raw })
+    html = `<div class="pempty" role="presentation"><b>${esc(m.title)}</b><span>${esc(m.hint).replace('&gt;', '<kbd>&gt;</kbd>')}</span></div>`
+  }
+  $('#palette-list').innerHTML = html
   if (items.length) $('#palette-input').setAttribute('aria-activedescendant', 'pitem-' + sel)
   else $('#palette-input').removeAttribute('aria-activedescendant')
   $('#palette-list .sel')?.scrollIntoView({ block: 'nearest' })
@@ -3962,9 +3969,10 @@ function swatchHTML(id) {
 // themeSel is the highlighted row. Moving it previews that theme; Escape puts the saved one back.
 let themeSel = 0
 function previewTheme() {
-  const rows = [...document.querySelectorAll('#theme-list .th')]
+  const rows = [...document.querySelectorAll('#theme-list .th-row')]
   themeSel = Math.max(0, Math.min(themeSel, rows.length - 1))
   rows.forEach((r, i) => r.classList.toggle('sel', i === themeSel))
+  if (rows[themeSel]) $('#theme-filter').setAttribute('aria-activedescendant', (rows[themeSel].id ||= 'th-opt-' + themeSel))
   const id = rows[themeSel]?.dataset.themeId
   if (!id) return
   document.documentElement.dataset.theme = id === 'system' ? (osLight.matches ? 'echo-paper' : 'echo-ink') : id
@@ -3974,32 +3982,36 @@ function previewTheme() {
 function renderThemes() {
   const q = $('#theme-filter').value.trim().toLowerCase()
   const cur = themeId()
-  const item = (id, name, note, sw) => `<div class="th ${cur === id ? 'on' : ''}" data-theme-id="${id}"><span class="ok">${cur === id ? '✓' : ''}</span>${swatchHTML(sw)}${esc(name)}<small>${esc(note)}</small></div>`
+  const item = (id, name, note, sw) => `<div class="rs-row th-row ${cur === id ? 'on' : ''}" role="option" aria-selected="${cur === id}" data-theme-id="${id}"><span class="rs-ok" aria-hidden="true">${cur === id ? CHECK_SVG : ''}</span>${swatchHTML(sw)}<span class="rs-name"><b>${esc(name)}</b></span><span class="rs-meta">${esc(note)}</span></div>`
+  // Same names and order as the Settings grid: System, Dark, Light.
   const group = kind => {
     const list = THEMES.filter(t => t[2] === kind && (t[1] + ' ' + t[3]).toLowerCase().includes(q))
-    return list.length ? `<h5>${kind === 'light' ? 'Light' : 'Dark'}</h5>` + list.map(t => item(t[0], t[1], t[3], t[0])).join('') : ''
+    return list.length ? `<h5 class="rs-h">${kind === 'light' ? 'Light' : 'Dark'}</h5>` + list.map(t => item(t[0], t[1], t[3], t[0])).join('') : ''
   }
   const system = !q || 'system'.includes(q) ? item('system', 'System', 'echo paper / ink', osLight.matches ? 'echo-paper' : 'echo-ink') : ''
-  $('#theme-list').innerHTML = (system + group('light') + group('dark')) || '<div class="empty">No theme matches.</div>'
+  $('#theme-list').innerHTML = (system + group('dark') + group('light')) || '<div class="rs-empty">No theme matches.</div>'
   previewTheme()
 }
 
 async function setTheme(id) {
   state.config.theme = id
   applyTheme()
-  if (!$('#theme-pop').hidden) renderThemes()
-  try { await post('/api/config', { theme: id }) } catch (e) { setStatus(e.message, 'err') }
+  if (themePopOpen()) renderThemes()
+  try { await post('/api/config', { theme: id }) } catch (e) { notify({ kind: 'error', title: 'Could not save the theme', detail: e.message }) }
 }
 
-function toggleThemes(open = $('#theme-pop').hidden) {
-  const was = !$('#theme-pop').hidden
-  $('#theme-pop').hidden = !open
-  if (!open) return was && applyTheme()
+// The theme popover is a layer under the ⋯ button. Moving the highlight previews a theme; Esc puts the saved one back.
+let themeLayer = null
+const themePopOpen = () => !!themeLayer && !themeLayer.closed
+function toggleThemes(open = !themePopOpen()) {
+  if (!open) return void (themePopOpen() && O.closeLayer(themeLayer))
+  if (themePopOpen()) return
   toggleRepoPop(false)
+  placePop($('#theme-pop'), $('#more-open'), 'end')
   $('#theme-filter').value = ''
-  themeSel = Math.max(0, ['system', ...THEMES.map(t => t[0])].indexOf(themeId()))
+  themeSel = Math.max(0, ['system', ...THEMES.filter(t => t[2] === 'dark').map(t => t[0]), ...THEMES.filter(t => t[2] === 'light').map(t => t[0])].indexOf(themeId()))
+  themeLayer = O.openLayer($('#theme-pop'), { focus: () => $('#theme-filter'), onClose: () => { themeLayer = null; applyTheme() } })
   renderThemes()
-  $('#theme-filter').focus()
 }
 
 function setInspector(tab) {
@@ -4058,9 +4070,26 @@ function openSettings() {
   if (helpOpen()) closeHelp()
   toggleThemes(false)
   settingsLayer = O.openLayer($('#settings'), { focus: () => $('#settings .set-body') })
+  $('#settings-search').value = ''
+  filterSettings()
   renderSettings()
 }
+// Search across every pane: matching rows only, each under its pane's heading. An empty box restores the panes.
+function filterSettings() {
+  const q = $('#settings-search').value.trim()
+  const n = St.applyFilter($('#settings .set-body'), q)
+  const body = $('#settings .set-body')
+  body.querySelector('.set-none')?.remove()
+  if (q && !n) body.insertAdjacentHTML('beforeend', `<p class="set-none" role="status">No settings match “${esc(q)}”.</p>`)
+  $('#settings .set-nav').toggleAttribute('data-muted', !!q)
+  if (q) document.querySelectorAll('#settings .set-nav button').forEach(b => { b.classList.remove('on'); b.removeAttribute('aria-current') })
+  else showSettingsPane($('#settings .set-nav .on')?.dataset.pane || state.settingsPane || 'appearance')
+  body.scrollTop = 0
+}
+$('#settings-search').addEventListener('input', filterSettings)
 function showSettingsPane(pane) {
+  state.settingsPane = pane
+  if ($('#settings-search').value) { $('#settings-search').value = ''; St.applyFilter($('#settings .set-body'), ''); $('#settings .set-body .set-none')?.remove() }
   $('#settings .set-body').scrollTop = 0
   document.querySelectorAll('#settings [data-pane]').forEach(el => {
     if (el.closest('.set-nav')) {
@@ -4081,7 +4110,8 @@ function renderSettings() {
   $('#vim-mode').checked = !!state.config.vim // the palette can toggle it while Settings is closed
   // Plain settings: an element with data-cfg shows and edits the config key it names.
   document.querySelectorAll('#settings [data-cfg]').forEach(el => {
-    const v = state.config[el.dataset.cfg]
+    let v = state.config[el.dataset.cfg]
+    if (el.dataset.cfg === 'fontSize') v = Math.max(13, v || 13) // an older config can hold 11 or 12
     if (el.type === 'checkbox') el.checked = !!v
     else {
       el.value = v ?? ''
@@ -4523,21 +4553,20 @@ $('#search-contents').onclick = () => { const q = $('#file-filter').value.trim()
 // The "⋯" menu holds secondary controls and mobile overflow actions, keeping the top bar quiet.
 $('#more-open').onclick = e => {
   e.stopPropagation()
+  // Labels and shortcuts come from the command registry; a row here only chooses the words and the order.
+  const cmd = (id, label) => { const c = commands({ surface: 'menu' }).find(x => x.id === id); return c && { label: label || c.title, kbd: c.kbd, run: c.run } }
   O.openMenu(e.currentTarget, [
-    ...(compact.matches ? [
-      { label: 'Branches…', run: () => toggleBranchPop(true) },
-      { label: 'Git panel', kbd: '⌘J', run: () => toggleGit() },
-      { label: 'Go to file…', kbd: '⌘K', run: () => openPalette() },
-      { sep: true },
-    ] : []),
-    { label: 'Choose theme…', run: () => $('#theme-open').click() },
-    { label: 'Settings', kbd: '⌘,', run: () => $('#settings-open').click() },
-    { label: 'Keyboard shortcuts', kbd: '?', run: () => $('#help-open').click() },
+    { heading: 'View' },
+    cmd('view.theme', 'Theme…'), cmd('view.settings', 'Settings'), cmd('view.help', 'Keyboard shortcuts'),
+    ...(compact.matches ? [cmd('view.git', 'Git panel'), { label: 'Branches…', run: () => toggleBranchPop(true) }] : []),
     { sep: true },
-    { label: 'Command palette…', kbd: '⌘⇧P', run: () => openPalette('>') },
-    { label: 'Switch repository…', kbd: '⌘⇧O', run: () => $('#repo').click() },
+    { heading: 'Go' },
+    cmd('nav.file', 'Go to file'), cmd('nav.commands', 'Command palette'), cmd('nav.repo', 'Switch repository'),
     { sep: true },
-    { label: 'Fetch all remotes', run: () => gitAction({ action: 'fetch' }) },
+    { heading: 'Git' },
+    cmd('git.fetch'),
+    { sep: true },
+    { label: 'Stop all echo processes…', danger: true, run: () => stopRepo(0, true) },
   ], { align: 'end', label: 'More' })
 }
 
@@ -4576,22 +4605,19 @@ $('#view-open').onclick = e => {
 $('#theme-open').onclick = e => { e.stopPropagation(); toggleThemes() }
 $('#theme-filter').oninput = () => { themeSel = 0; renderThemes() }
 $('#theme-filter').addEventListener('keydown', e => {
-  const rows = document.querySelectorAll('#theme-list .th')
-  if (e.key === 'Escape') { e.preventDefault(); toggleThemes(false) }
-  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
+  const rows = document.querySelectorAll('#theme-list .th-row')
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && rows.length) {
     e.preventDefault()
     themeSel = (themeSel + (e.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length
     previewTheme()
-  } else if (e.key === 'Enter' && rows[themeSel]) { e.preventDefault(); const id = rows[themeSel].dataset.themeId; toggleThemes(false); setTheme(id) }
+  } else if (e.key === 'Enter' && rows[themeSel]) { e.preventDefault(); const id = rows[themeSel].dataset.themeId; setTheme(id); toggleThemes(false) }
 })
 $('#theme-list').addEventListener('mousemove', e => {
-  const row = e.target.closest('.th'), rows = [...document.querySelectorAll('#theme-list .th')], i = rows.indexOf(row)
+  const row = e.target.closest('.th-row'), rows = [...document.querySelectorAll('#theme-list .th-row')], i = rows.indexOf(row)
   if (i >= 0 && i !== themeSel) { themeSel = i; previewTheme() }
 })
-$('#theme-list').onclick = e => { const t = e.target.closest('[data-theme-id]'); if (t) setTheme(t.dataset.themeId) }
-// Picking a theme re-renders the list, so a detached click target still counts as inside the picker.
-document.addEventListener('click', e => { if (!$('#theme-pop').hidden && e.target.isConnected && !e.target.closest('#theme-pop')) toggleThemes(false) })
-osLight.addEventListener('change', () => { applyTheme(); if (!$('#theme-pop').hidden) renderThemes(); if (settingsOpen()) renderSettings() })
+$('#theme-list').onclick = e => { const t = e.target.closest('[data-theme-id]'); if (t) { setTheme(t.dataset.themeId); toggleThemes(false) } }
+osLight.addEventListener('change', () => { applyTheme(); if (themePopOpen()) renderThemes(); if (settingsOpen()) renderSettings() })
 // Clicks inside commit details, shared by the History tab and the Log view. Returns false if unhandled.
 // Soft reset backs the branch up and keeps the undone work staged, but it rewrites history, so it asks.
 async function resetHere(hash) {
@@ -4880,19 +4906,22 @@ $('#repo-filter').addEventListener('keydown', e => {
     repoSel = (repoSel + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length
     renderRepoPop()
   } else if (e.key === 'Enter' && list[repoSel]) { e.preventDefault(); switchRepo(list[repoSel].key, mod(e)) }
+  else if (e.key === 'Delete' && list[repoSel] && list[repoSel].key !== hereKey()) { e.preventDefault(); stopRepo(list[repoSel].port, false) }
 })
 $('#repo-list').addEventListener('mousemove', e => {
-  const row = e.target.closest('.rp-row')
-  if (row && +row.dataset.i !== repoSel) { repoSel = +row.dataset.i; renderRepoPop() }
-})
-$('#repo-list').addEventListener('click', e => {
-  const stop = e.target.closest('[data-repo-stop]')
-  if (stop) { e.stopPropagation(); e.preventDefault(); return stopRepo(+stop.dataset.repoStop, false) }
-  const row = e.target.closest('.rp-row')
-  if (row) switchRepo(row.dataset.key, mod(e))
+  const row = e.target.closest('.rs-row')
+  if (row && +row.dataset.i !== repoSel) {
+    repoSel = +row.dataset.i
+    $('#repo-list .sel')?.classList.remove('sel')
+    row.classList.add('sel')
+    $('#repo-filter').setAttribute('aria-activedescendant', row.id)
+  }
 })
 $('#repo-pop').addEventListener('click', e => {
-  if (e.target.closest('[data-repo-quit]')) { e.stopPropagation(); stopRepo(0, true) }
+  const stop = e.target.closest('[data-repo-stop]')
+  if (stop) { e.stopPropagation(); e.preventDefault(); return stopRepo(+stop.dataset.repoStop, false) }
+  const row = e.target.closest('.rs-row')
+  if (row) switchRepo(row.dataset.key, mod(e))
 })
 $('#branch-filter').oninput = () => { branchSel = 0; renderBranchPop() }
 $('#branch-filter').addEventListener('keydown', e => {
@@ -4920,7 +4949,6 @@ $('#branch-list').addEventListener('click', e => {
 $('#bp-new').onclick = newBranchHere
 document.addEventListener('click', e => {
   if (!e.target.isConnected || e.target.closest('.menu')) return
-  if (!$('#repo-pop').hidden && !e.target.closest('#repo-pop')) toggleRepoPop(false)
   })
 // Only these two stash verbs are reachable from a row, whatever data-act the markup carries.
 // A Map, not an object, so a key like "constructor" cannot reach the prototype.
@@ -5403,8 +5431,23 @@ const helpOpen = () => !!helpLayer && !helpLayer.closed
 const closeHelp = () => { O.closeLayer(helpLayer); helpLayer = null }
 function openHelp() {
   if (helpOpen()) return
-  helpLayer = O.openLayer($('#help'), { focus: () => $('#help [data-close]') })
+  $('#help-search').value = ''
+  renderHelp()
+  helpLayer = O.openLayer($('#help'), { focus: () => $('#help-search') })
 }
+// The sheet is the registry in group order, so it can only say what the commands say.
+function renderHelp() {
+  const groups = shortcutGroups($('#help-search').value)
+  $('#help-body').innerHTML = groups.map(g => `<section class="help-group" aria-label="${esc(g.group)}"><h3>${esc(g.group)}</h3><dl class="keys">${g.rows.map(c => `<dt>${esc(c.title)}</dt><dd>${keycapsHTML(c.kbd)}</dd>`).join('')}</dl></section>`).join('')
+    || `<p class="set-none" role="status">No shortcut matches “${esc($('#help-search').value.trim())}”.</p>`
+}
+$('#help-search').addEventListener('input', renderHelp)
+// What the command registry calls: real functions, not clicks on hidden buttons.
+Object.assign(ctx, {
+  stepFile, stepHunk, setDiffMode, openSettings, openHelp, openCurrentHunk, expandCurrent: R.expandCurrent, showCommitDiff, fileAction,
+  openThemes: () => toggleThemes(true), openRepoSwitcher: () => toggleRepoPop(true), stopAllRepos: () => stopRepo(0, true),
+  foldAll: fold => { for (const f of state.diffFiles) state.folded.set(f.path, fold); renderDiff() },
+})
 $('#help-open').onclick = openHelp
 statusbar.set('help', { text: '?', label: 'Keyboard shortcuts', title: 'Keyboard shortcuts (?)', side: 'right', order: 200, priority: 2, onClick: () => openHelp() })
 $('#help').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeHelp() })
@@ -5429,6 +5472,8 @@ $('#palette-input').addEventListener('keydown', e => {
   const p = state.palette
   if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { e.preventDefault(); movePalette(1) }
   else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { e.preventDefault(); movePalette(-1) }
+  else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); movePalette(e.key === 'PageDown' ? 1 : -1, true) }
+  else if (e.key === 'Backspace' && p.mode === 'commands' && !$('#palette-input').value) { e.preventDefault(); setPaletteMode('files') }
   else if (e.key === 'Enter') { e.preventDefault(); choosePalette(p.sel, mod(e)) }
   else if (e.key === 'Escape') { e.preventDefault(); closePalette() }
   // ⌘P and ⌘K are the palette's own shortcuts: keep them from reaching the browser (Print) and close it.
@@ -5525,7 +5570,7 @@ document.addEventListener('keydown', e => {
       else if (e.key === 'u' && c.index && sc !== 'worktree') unstage([f.path])
       break
     }
-    case 'o': { const p = currentPath(); if (p && state.mode === 'diff' && !state.diffFiles[state.current]?.isDeleted) openFile(p, { fromReview: true }); break }
+    case 'o': { if (state.mode === 'diff' && currentPath()) openCurrentHunk(); break }
     default: return
   }
   e.preventDefault()
