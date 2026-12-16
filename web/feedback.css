@@ -8,7 +8,7 @@
   position: fixed;
   right: var(--sp-4);
   bottom: calc(var(--bar-h-sm, 28px) + var(--sp-3));
-  z-index: 60;
+  z-index: 1000; /* above every overlay layer (100 and up) so an error from a dialog's action is seen */
   width: min(380px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;

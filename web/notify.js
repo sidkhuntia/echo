@@ -101,6 +101,8 @@ function mountRenderer(n) {
     stack.className = 'nt-stack'
     stack.id = 'notify-stack'
     stack.setAttribute('aria-label', 'Notifications')
+    // Toasts stay reachable above any open dialog: the overlay layer never makes this region inert.
+    stack.dataset.overlayKeep = ''
     document.body.append(stack)
     return stack
   }
