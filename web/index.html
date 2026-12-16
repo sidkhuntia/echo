@@ -35,7 +35,7 @@
     <button id="branch" class="branch" title="Branches: checkout, merge, rebase, delete">—</button><button id="branch-copy" class="btn quiet icon xs" title="Copy branch name" aria-label="Copy branch name" hidden></button>
     <span id="track" class="track" hidden></span>
     <button id="fetch" class="btn quiet sm net" title="Fetch all remotes (git fetch --all --prune)" hidden data-folded><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Fetch <span id="fetched" class="faint"></span></button>
-    <button id="sync" class="btn quiet sm net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 4 4.5M3 9.5a5 5 0 0 0 9 2"/><path d="M4 1.8v2.9h2.9M12 14.2v-2.9H9.1"/></svg><span id="sync-label">Sync</span></button><button id="sync-more" class="btn quiet icon xs net" title="Fetch, pull and push" aria-haspopup="menu" aria-label="Sync options" hidden><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+    <button id="sync" class="btn quiet sm net" hidden><svg class="i" viewBox="0 0 16 16"><path d="M13 6.5A5 5 0 0 0 4 4.5M3 9.5a5 5 0 0 0 9 2"/><path d="M4 1.8v2.9h2.9M12 14.2v-2.9H9.1"/></svg><span id="sync-label">Sync</span></button><button id="sync-more" class="btn quiet icon xs net" title="Fetch, pull and push" aria-haspopup="menu" aria-expanded="false" aria-label="Sync options" hidden><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
   </div>
   <div class="seg mode-switch" role="tablist" aria-label="Workspace mode">
     <button data-mode="diff" class="on" role="tab">Review</button>
@@ -49,7 +49,7 @@
       <a id="remote-open" class="btn quiet icon" href="#" target="_blank" rel="noopener noreferrer" title="Open the remote repository in a new tab" aria-label="Open remote repository" hidden><svg class="i" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg></a>
       <span class="tb-group"><button id="tree-toggle" class="btn quiet icon" title="Toggle sidebar (⌘B)"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
       <button id="git-toggle" class="btn quiet icon" title="Git panel: history and tools (⌘J)" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/></svg><em id="tb-staged" class="badge" hidden></em></button></span>
-      <button id="more-open" class="btn quiet icon" title="Theme, settings, shortcuts, switch repository" aria-haspopup="menu" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
+      <button id="more-open" class="btn quiet icon" title="Theme, settings, shortcuts, switch repository" aria-haspopup="menu" aria-expanded="false" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
       <button id="theme-open" class="btn quiet icon" hidden title="Theme"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/></svg></button>
       <button id="settings-open" class="btn quiet icon" hidden title="Settings (⌘,)" aria-label="Settings"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
       <button id="help-open" class="btn quiet icon" hidden title="Shortcuts (?)">?</button>
@@ -104,7 +104,7 @@
         </div>
         <div class="btn-split">
           <button id="commit" class="btn primary grow"><span id="commit-label">Commit</span> <kbd>⌘↵</kbd></button>
-          <button id="commit-more" class="btn primary caret" title="Other ways to commit" aria-haspopup="menu"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+          <button id="commit-more" class="btn primary caret" title="Other ways to commit" aria-haspopup="menu" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
         </div>
         <div id="commit-hint" class="hint" hidden></div>
         <div id="revert-bar" class="revert-bar" hidden>
@@ -180,7 +180,7 @@
           <label class="toggle" hidden><input id="ignore-ws" type="checkbox"><span class="sw"></span>Hide whitespace</label>
         </div>
         <button id="diff-filter-toggle" class="btn quiet icon diff-filter-toggle" title="Filter files or text" aria-label="Filter files or text" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
-        <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
+        <button id="view-open" class="btn quiet icon" title="View options: whitespace, wrapping, word marks" aria-haspopup="menu" aria-expanded="false" aria-label="View options"><svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2"/></svg></button>
       </div>
       <div id="log-bar" class="bar-group" hidden>
         <input id="log-q" class="field log-q" placeholder="Search messages or paste a hash" autocomplete="off" spellcheck="false">
@@ -203,7 +203,7 @@
         <button id="open-ext" class="btn quiet sm" hidden title="Open this file in another app">Open in…</button>
         <button id="file-history" class="btn quiet sm" hidden title="Commits that changed this file, across renames">History</button>
         <button id="blame-toggle" class="btn quiet sm" aria-pressed="false" hidden title="Show who last changed each line; click an entry to see its commit">Blame</button>
-        <button id="file-more" class="btn quiet icon" aria-haspopup="menu" aria-label="File actions" title="Line endings, note, open in…, history, blame" hidden><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
+        <button id="file-more" class="btn quiet icon" aria-haspopup="menu" aria-expanded="false" aria-label="File actions" title="Line endings, note, open in…, history, blame" hidden><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg></button>
         <button id="save" class="btn primary" hidden disabled>Save <kbd>⌘S</kbd></button>
       </div>
     </div>
@@ -283,11 +283,11 @@
         <div class="sync">
           <div class="btn-split pull-split">
             <button id="pull" class="btn net"><svg class="i" viewBox="0 0 16 16"><path d="M8 2.5v9M4.5 8 8 11.5 11.5 8M3.5 13.5h9"/></svg><span id="pull-label">Pull</span></button>
-            <button id="pull-more" class="btn net caret" title="Pull options" aria-haspopup="menu"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+            <button id="pull-more" class="btn net caret" title="Pull options" aria-haspopup="menu" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
           </div>
           <div class="btn-split push-split">
             <button id="push" class="btn net"><svg class="i" viewBox="0 0 16 16"><path d="M8 13.5v-9M4.5 8 8 4.5 11.5 8M3.5 2.5h9"/></svg>Push</button>
-            <button id="push-more" class="btn net caret" title="Force push" aria-haspopup="menu"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
+            <button id="push-more" class="btn net caret" title="Force push" aria-haspopup="menu" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
           </div>
           <span class="vr"></span>
           <button id="merge" class="btn quiet" title="Merge another branch into this one: you choose the branch and see what will happen first">Merge…</button>
@@ -325,29 +325,6 @@
   <span class="console-help"><span><kbd>j</kbd><kbd>k</kbd> hunk</span><span><kbd>n</kbd><kbd>p</kbd> file</span><span><kbd>s</kbd> stage</span><span><kbd>e</kbd> edit</span><span><kbd>⌘J</kbd> Git</span><span><kbd>?</kbd> keys</span></span>
 </footer>
 
-<div id="ref-menu" class="menu" role="menu" hidden></div>
-<div id="commit-menu" class="menu" role="menu" hidden></div>
-<div id="file-menu" class="menu" role="menu" hidden></div>
-<div id="push-menu" class="menu" role="menu" hidden></div>
-<div id="pull-menu" class="menu" role="menu" hidden></div>
-<div id="xmenu" class="menu" role="menu" hidden></div>
-<div id="xmodal" class="modal" hidden></div>
-
-<div id="dialog" class="modal dialog" hidden>
-  <form class="modal-card dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" method="dialog">
-    <div class="dialog-head"><h3 id="dialog-title"></h3><span id="dialog-kicker" class="dialog-tag"></span></div>
-    <div class="dialog-body">
-      <div id="dialog-msg" class="dialog-msg"></div>
-      <label id="dialog-field" class="dialog-field" hidden><span id="dialog-label"></span><input id="dialog-input" class="field" autocomplete="off" spellcheck="false"></label>
-    </div>
-    <div class="dialog-actions">
-      <span class="dialog-keys"><kbd>esc</kbd> cancel <kbd>↵</kbd> confirm</span>
-      <button type="button" id="dialog-cancel" class="btn">Cancel</button>
-      <button type="submit" id="dialog-ok" class="btn primary">OK</button>
-    </div>
-  </form>
-</div>
-
 <div id="palette" class="modal" hidden>
   <div class="palette-card" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="palette-head">
@@ -368,21 +345,22 @@
 
 <div id="diagram" class="modal diagram-modal" hidden>
   <div class="modal-card diagram-card" role="dialog" aria-modal="true" aria-labelledby="diagram-title">
-    <div class="modal-head">
-      <span id="diagram-title">Diagram</span>
+    <header class="modal-head">
+      <div class="modal-titles"><h2 id="diagram-title" class="modal-title">Diagram</h2></div>
       <span class="diagram-tools">
         <button id="diagram-size" class="btn quiet sm" title="Show at full size, or fit to the window">Fit</button>
-        <button class="btn quiet icon" data-close title="Close (Esc)" aria-label="Close diagram">×</button>
+        <button class="btn quiet icon modal-x" data-close aria-label="Close diagram" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </span>
-    </div>
-    <div id="diagram-body" class="diagram-body"></div>
+    </header>
+    <div id="diagram-body" class="modal-body diagram-body"></div>
+    <footer class="modal-foot"><span class="modal-hint"><kbd>Esc</kbd> to close</span></footer>
   </div>
 </div>
 
 <div id="help" class="modal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="help-title">
-    <div class="modal-head"><span id="help-title">Keyboard shortcuts</span><button class="btn quiet icon" data-close title="Close (Esc)" aria-label="Close">×</button></div>
-    <dl class="keys">
+  <div class="modal-card ov-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <header class="modal-head"><div class="modal-titles"><h2 id="help-title" class="modal-title">Keyboard shortcuts</h2></div><button class="btn quiet icon modal-x" data-close aria-label="Close" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
+    <div class="modal-body"><dl class="keys">
       <dt><kbd>⌘K</kbd> <kbd>⌘P</kbd></dt><dd>Go to file (recent files first)</dd>
       <dt><kbd>⌘⇧P</kbd></dt><dd>Command palette: every action by name</dd>
       <dt><kbd>⌘⌥T</kbd></dt><dd>Reopen the last closed tab</dd>
@@ -420,13 +398,13 @@
       <dt><kbd>?</kbd></dt><dd>Show this card</dd>
       <dt><kbd>⌘,</kbd></dt><dd>Settings</dd>
       <dt><kbd>Esc</kbd></dt><dd>Close overlays</dd>
-    </dl>
-    <div class="modal-foot"><button class="btn sm" data-open-settings>Settings <kbd>⌘,</kbd></button></div>
+    </dl></div>
+    <footer class="modal-foot"><span class="modal-hint"><kbd>Esc</kbd> to close</span><span class="modal-actions"><button class="btn" data-open-settings>Settings <kbd>⌘,</kbd></button></span></footer>
   </div>
 </div>
 <div id="settings" class="modal" hidden>
-  <div class="modal-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal-head"><span id="settings-title">Settings</span><span class="set-note">Shared by every repository</span><button class="btn quiet icon" data-close title="Close (Esc)">×</button></div>
+  <div class="modal-card ov-panel settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" aria-describedby="settings-desc">
+    <header class="modal-head"><div class="modal-titles"><h2 id="settings-title" class="modal-title">Settings</h2><p id="settings-desc" class="modal-desc">Shared by every repository</p></div><button class="btn quiet icon modal-x" data-close aria-label="Close" title="Close"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></header>
     <div class="set-wrap">
     <nav class="set-nav" aria-label="Settings sections">
       <button data-pane="appearance" class="on">Appearance</button>
@@ -507,6 +485,7 @@
       </section>
     </div>
     </div>
+    <footer class="modal-foot"><span class="modal-hint"><kbd>Esc</kbd> to close</span><span class="modal-actions"><button class="btn primary" data-close>Done</button></span></footer>
   </div>
 </div>
 <script type="module" src="/app.js"></script>

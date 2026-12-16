@@ -2,6 +2,7 @@
 // branch and commit menus, stash helpers, and the pull and push menus.
 import { ctx } from './ctx.js'
 import { openModal, popMenu } from './ui.js'
+import { openMenu } from './overlay.js'
 
 const c = () => ctx
 
@@ -241,46 +242,24 @@ export const ignorePaths = paths => c().gitAction({ action: 'ignore', paths })
 export const intentToAdd = paths => c().gitAction({ action: 'add:intent', paths })
 
 // ---------- pull and push menus ----------
-export async function togglePullMenu(open) {
-  const m = c().$('#pull-menu')
-  m.hidden = !open
-  c().$('#pull-more')?.setAttribute('aria-expanded', String(open))
-  if (!open) return
+export function pullMenuItems() {
   const rs = c().state.status?.remotes || []
-  m.innerHTML = '<button class="menu-item" data-pl="" role="menuitem">Pull (your Git settings)</button>'
-    + '<button class="menu-item" data-pl="ff-only" role="menuitem" title="git pull --ff-only: fails instead of merging">Pull, fast-forward only</button>'
-    + '<button class="menu-item" data-pl="rebase" role="menuitem" title="git pull --rebase">Pull with rebase</button>'
-    + '<button class="menu-item" data-pl="merge" role="menuitem" title="git pull --no-rebase">Pull with merge</button>'
-    + (rs.length ? '<div class="menu-sep"></div>' + rs.map(r => `<button class="menu-item" data-fetch="${c().esc(r)}" role="menuitem">Fetch ${c().esc(r)} only</button>`).join('') : '')
-  const r = c().$('#pull-more').getBoundingClientRect()
-  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'
-  m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + 'px'
-  m.querySelector('.menu-item').focus()
+  const pull = strategy => () => c().gitAction({ action: 'pull', strategy })
+  return [
+    { id: 'pull', label: 'Pull (your Git settings)', run: pull('') },
+    { id: 'ff-only', label: 'Pull, fast-forward only', title: 'git pull --ff-only: fails instead of merging', run: pull('ff-only') },
+    { id: 'rebase', label: 'Pull with rebase', title: 'git pull --rebase', run: pull('rebase') },
+    { id: 'merge', label: 'Pull with merge', title: 'git pull --no-rebase', run: pull('merge') },
+    rs.length && { sep: true },
+    ...rs.map(r => ({ id: 'fetch:' + r, label: `Fetch ${r} only`, run: () => c().gitAction({ action: 'fetch', remote: r }) })),
+  ]
 }
-
-export function pushMenuHTML() {
-  const rs = c().state.status?.remotes || [], e = c().esc
-  return '<button class="menu-item" data-p="tags" role="menuitem" title="git push --tags">Push with tags</button>'
-    + rs.map(r => `<button class="menu-item" data-p="up:${e(r)}" role="menuitem" title="git push -u ${e(r)} &lt;branch&gt;">Push to ${e(r)} and set upstream</button>`).join('')
-    + '<div class="menu-sep"></div>'
-    + '<button class="menu-item" data-p="lease" role="menuitem" title="git push --force-with-lease">Force push with lease</button>'
-    + '<button class="menu-item danger" data-p="force" role="menuitem" title="git push --force">Force push (no lease)</button>'
-}
+export const openPullMenu = anchor => openMenu(anchor, pullMenuItems(), { align: 'end', label: 'Pull options' })
 
 export function init() {
   const box = c().$('#commit-message')
   box.addEventListener('input', meter)
   meter()
   loadTemplate()
-  c().$('#pull-more')?.addEventListener('click', () => { togglePullMenu(c().$('#pull-menu').hidden) })
-  c().$('#pull-menu').addEventListener('click', e => {
-    const b = e.target.closest('.menu-item')
-    if (!b) return
-    c().$('#pull-more').focus()
-    togglePullMenu(false)
-    if (b.dataset.fetch) c().gitAction({ action: 'fetch', remote: b.dataset.fetch })
-    else c().gitAction({ action: 'pull', strategy: b.dataset.pl })
-  })
-  document.addEventListener('click', e => { if (!e.target.closest('#pull-menu, #pull-more')) togglePullMenu(false) })
-  c().$('#pull-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); togglePullMenu(false); c().$('#pull-more').focus({ preventScroll: true }) } })
+  c().$('#pull-more')?.addEventListener('click', e => openPullMenu(e.currentTarget))
 }

@@ -10,7 +10,7 @@ import * as Ops from './ops.js'
 import { findConflicts, findIncomplete, conflictLines } from './conflicts.js'
 import * as G from './gitui.js'
 import { popMenu } from './ui.js'
-import { nextInDialog } from './focus.js'
+import * as O from './overlay.js'
 import { hunkAfterAction } from './hunkfocus.js'
 import { rebaseUI } from './rebase.js'
 import { compareUI } from './compare.js'
@@ -111,46 +111,9 @@ const ICON_UNDO = '<svg class="i" viewBox="0 0 16 16"><path d="M5.5 3.5 3 6l2.5 
 // ---------- dialog ----------
 // ask() replaces the browser's confirm and prompt: it resolves true (or the typed text, with `input`)
 // when confirmed and null when cancelled by the button, Escape, or a click outside. `html` is trusted
-// markup, so callers escape whatever they put in it. Destructive or sweeping dialogs focus Cancel.
-let dlg = null
-function ask({ title, kicker = '', html = '', tone = '', ok = 'OK', input = null }) {
-  dlg?.done(null)
-  const el = $('#dialog'), field = $('#dialog-input'), prev = document.activeElement
-  el.classList.remove('out')
-  el.dataset.tone = tone
-  $('#dialog-kicker').textContent = kicker
-  $('#dialog-title').textContent = title
-  $('#dialog-msg').innerHTML = html
-  $('#dialog-ok').textContent = ok
-  $('#dialog-field').hidden = !input
-  if (input) { $('#dialog-label').textContent = input.label; field.value = input.value || ''; field.placeholder = input.placeholder || '' }
-  // Cancel holds focus on cautious dialogs, so Enter presses it rather than confirming.
-  $('.dialog-keys').innerHTML = tone && !input ? '<kbd>esc</kbd> cancel <kbd>↵</kbd> pick' : '<kbd>esc</kbd> cancel <kbd>↵</kbd> confirm'
-  el.hidden = false
-  return new Promise(resolve => {
-    const done = v => {
-      if (dlg?.done !== done) return
-      dlg = null
-      // the exit is quicker than the entrance; the answer does not wait for it
-      el.classList.add('out')
-      setTimeout(() => { if (!dlg) el.hidden = true; el.classList.remove('out') }, 100)
-      resolve(v)
-      if (prev?.isConnected) prev.focus?.()
-    }
-    dlg = { done, input: !!input }
-    if (input) { field.focus(); input.end ? field.setSelectionRange(field.value.length, field.value.length) : field.select() }
-    else (tone ? $('#dialog-cancel') : $('#dialog-ok')).focus()
-  })
-}
-$('#dialog form').addEventListener('submit', e => {
-  e.preventDefault()
-  if (!dlg) return
-  if (!dlg.input) return dlg.done(true)
-  const v = $('#dialog-input').value.trim()
-  if (v) dlg.done(v)
-})
-$('#dialog-cancel').onclick = () => dlg?.done(null)
-$('#dialog').addEventListener('mousedown', e => { if (e.target === $('#dialog')) dlg?.done(null) })
+// markup, so callers escape whatever they put in it. tone 'danger' paints the primary with --del;
+// any tone starts with Cancel focused. overlay.js owns the layout, focus return and stacking.
+const ask = opts => O.ask(opts)
 
 // ---------- change codes ----------
 function codeLetter(c) {
@@ -1862,21 +1825,21 @@ function openDiagram(box) {
   // Focus goes back to this diagram's own button, whatever the click did to the focus.
   expanded.focus = box.querySelector('.md-expand')
   $('#diagram-body').replaceChildren(svg)
-  $('#diagram').hidden = false
+  // Esc, the backdrop and × close it through the layer; closing tears the diagram back down.
+  diagramLayer = O.openLayer($('#diagram'), { opener: expanded.focus, focus: () => $('#diagram-size'), onClose: teardownDiagram })
   // Expanded means readable: the diagram opens at the size it was drawn, and the button shrinks it.
   setDiagramFit(false)
-  $('#diagram-size').focus()
 }
 
-function closeDiagram() {
-  if ($('#diagram').hidden) return
+let diagramLayer = null
+function teardownDiagram() {
   $('#diagram-body').replaceChildren()
   if (expanded.box?.isConnected) { sizeDiagram(expanded.svg, false); expanded.box.append(expanded.svg) }
-  $('#diagram').hidden = true
   expanded.box = expanded.svg = null
-  expanded.focus?.focus()
   expanded.focus = null
+  diagramLayer = null
 }
+function closeDiagram() { O.closeLayer(diagramLayer) }
 
 function setDiagramFit(fit) {
   $('#diagram-body').classList.toggle('actual', !fit)
@@ -1898,7 +1861,7 @@ async function repaintDiagrams() {
       const body = $('#diagram-body'), box = expanded.box
       const fit = !body.classList.contains('actual')
       const drawn = await renderDiagram(expanded.src, 'md-diagram-' + ++diagramSeq)
-      if ($('#diagram').hidden || expanded.box !== box) return // closed or swapped while drawing
+      if (!diagramLayer || diagramLayer.closed || expanded.box !== box) return // closed or swapped while drawing
       body.innerHTML = drawn
       expanded.svg = body.querySelector('svg')
       setDiagramFit(fit)
@@ -1906,7 +1869,7 @@ async function repaintDiagrams() {
   }
 }
 
-$('#diagram').onclick = e => { if (e.target === $('#diagram') || e.target.dataset.close !== undefined) closeDiagram() }
+$('#diagram').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeDiagram() })
 $('#diagram-size').onclick = () => setDiagramFit($('#diagram-body').classList.contains('actual'))
 
 function setPreview(on) {
@@ -2410,31 +2373,20 @@ function renderCommit() {
   hint.hidden = !words
   hint.textContent = words
   $('#revert-bar').hidden = true
-  const menu = (nu && !state.amending && (ns || !all)
-    ? `<button class="menu-item" data-c="all" role="menuitem">${ns ? `Stage ${plural(nu, 'more file')} & Commit` : 'Stage all & Commit'}</button>` : '')
-    + (state.amending ? '<button class="menu-item" data-c="amend-cancel" role="menuitem">Cancel amend</button>' : '<button class="menu-item" data-c="amend" role="menuitem">Amend last commit (edit message)</button>')
-    + `<button class="menu-item" data-c="amend-keep" role="menuitem" ${ns ? '' : 'disabled'} title="${ns ? 'Add the staged changes to the last commit and keep its message' : 'Nothing is staged to add to the last commit'}">Amend, keep message</button>`
-    + '<button class="menu-item" data-c="undo" role="menuitem" title="Move the branch back one commit; its changes stay staged">Undo last commit</button>'
-  // Rewriting the open menu drops the focused item; write only on change and put focus back.
-  const m = $('#commit-menu')
-  if (m.dataset.html === menu) return
-  const at = !m.hidden && m.contains(document.activeElement) ? document.activeElement.dataset.c : null
-  m.innerHTML = menu
-  m.dataset.html = menu
-  if (at) (m.querySelector(`[data-c="${at}"]:not(:disabled)`) || m.querySelector('.menu-item:not(:disabled)'))?.focus()
 }
 
-function toggleCommitMenu(open) {
-  const m = $('#commit-menu')
-  m.hidden = !open
-  $('#commit-more').setAttribute('aria-expanded', !!open)
-  if (!open) return
-  const r = $('#commit-more').getBoundingClientRect()
-  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'
-  // Below the button when it fits, else above it, and never past the top of the window.
-  const h = m.offsetHeight, below = r.bottom + 4
-  m.style.top = Math.max(8, below + h > innerHeight - 8 ? r.top - 4 - h : below) + 'px'
-  m.querySelector('.menu-item:not(:disabled)')?.focus()
+// The commit split-button menu is built when it opens, from what is true then.
+function commitMenuItems() {
+  const t = changeTally(), all = !!state.config.commitAll, ns = t.staged.length, nu = t.unstaged.length
+  return [
+    nu && !state.amending && (ns || !all) && { id: 'all', label: ns ? `Stage ${plural(nu, 'more file')} & commit` : 'Stage all & commit', run: () => doCommit(true) },
+    state.amending
+      ? { id: 'amend-cancel', label: 'Cancel amend', run: () => { state.amending = false; $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')); renderCommit() } }
+      : { id: 'amend', label: 'Amend last commit (edit message)', run: () => amend() },
+    { id: 'amend-keep', label: 'Amend, keep message', disabled: !ns, title: ns ? 'Add the staged changes to the last commit and keep its message' : 'Nothing is staged to add to the last commit', run: () => gitAction({ action: 'amend:noedit', ...G.commitOpts() }, $('#commit')) },
+    { sep: true },
+    { id: 'undo', label: 'Undo last commit…', danger: true, title: 'Move the branch back one commit; its changes stay staged', run: () => undoLastCommit() },
+  ]
 }
 
 // Amend replaces the last commit's message, so an empty box is filled with it to edit; choosing Amend
@@ -2628,31 +2580,25 @@ function refActions(ref, kind) {
     a.push([`Compare with ${cur}`, 'compare'])
   }
   a.push(['Show in Log', 'log'])
-  if (kind === 'local' && !isCur) a.push(['Delete', 'delete', 'danger'])
+  if (kind === 'local' && !isCur) a.push(['Delete…', 'delete', 'danger'])
   if (kind === 'remote') a.push([`Delete on ${ref.slice(0, ref.indexOf('/'))}…`, 'delete-remote', 'danger'])
   return a
 }
 
-let menuFor = null
+// Ref actions grouped for the menu: checkout; create and rename; integrate and compare; log; delete last.
+const refGroup = what => typeof what === 'object' ? 0 : ['new', 'tag', 'pushtag', 'rename'].includes(what) ? 1 : what === 'log' ? 3 : what.startsWith('delete') ? 4 : 2
 function openRefMenu(ref, kind, anchor) {
-  const acts = refActions(ref, kind)
-  menuFor = { ref, kind, acts }
-  const m = $('#ref-menu')
-  m.innerHTML = `<div class="menu-head" title="${esc(ref)}">${kind === 'tag' ? ICONS.tag : ICONS.branch}<span>${esc(ref)}</span></div>`
-    + acts.map(([label, , cls], i) => `<button class="menu-item ${cls || ''}" data-i="${i}" role="menuitem">${esc(label)}</button>`).join('')
-  m.hidden = false
-  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight
-  const left = r.right + 4 + w < innerWidth ? r.right + 4 : Math.max(8, r.left - w - 4)
-  m.style.left = left + 'px'
-  m.style.top = Math.max(8, Math.min(r.top, innerHeight - h - 8)) + 'px'
-  m.querySelector('.menu-item')?.focus()
+  const items = []
+  let last = -1
+  for (const [label, what, cls] of refActions(ref, kind)) {
+    const g = refGroup(what)
+    if (last >= 0 && g !== last) items.push({ sep: true })
+    last = g
+    items.push({ label, danger: cls === 'danger', run: () => runRefAction(ref, kind, what) })
+  }
+  return O.openMenu(anchor, items, { side: 'right', head: ref })
 }
-const closeRefMenu = () => { $('#ref-menu').hidden = true; menuFor = null }
-
-async function runRefAction(i) {
-  const { ref, kind, acts } = menuFor
-  const [, what] = acts[i]
-  closeRefMenu()
+async function runRefAction(ref, kind, what) {
   toggleBranchPop(false)
   if (what === 'new') {
     const name = await ask({ title: 'Name the new branch', ok: 'Create', html: `<p class="note">Starts from <b>${esc(ref)}</b>.</p>`, input: { label: 'Branch name', placeholder: 'feature/name' } })
@@ -2697,7 +2643,7 @@ let branchSel = 0 // the highlighted row in the branch popover, as repoSel is in
 function toggleBranchPop(open = $('#branch-pop').hidden) {
   if (open && state.status?.git === false) return
   $('#branch-pop').hidden = !open
-  if (!open) return closeRefMenu()
+  if (!open) return O.closeMenu('api')
   toggleThemes(false)
   toggleRepoPop(false)
   $('#branch-filter').value = ''
@@ -3496,23 +3442,18 @@ function highlightHits(s, hits) {
   return [...s].map((ch, i) => set.has(i) ? `<mark>${esc(ch)}</mark>` : esc(ch)).join('')
 }
 
-// The control that had focus when the palette opened; closing the palette gives focus back to it.
-let paletteReturn = null, paletteCloseTimer = 0
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+// The palette is a layer: it remembers the opener, makes the page inert and gives focus back on close,
+// but never takes it back from a dialog that a command opened in the meantime.
+let paletteLayer = null
+const paletteOpen = () => !!paletteLayer && !paletteLayer.closed
 async function openPalette(initial = '') {
-  clearTimeout(paletteCloseTimer)
   const el = $('#palette')
-  // Reopening mid-fade counts as opening: the fade had already handed focus back.
-  const opening = el.hidden || el.classList.contains('closing'), back = document.activeElement
-  el.classList.remove('closing')
-  el.inert = false
-  if (opening) paletteReturn = back
-  el.hidden = false
+  if (!paletteOpen()) paletteLayer = O.openLayer(el, { focus: () => $('#palette-input'), backdrop: false, requestClose: closePalette, onClose: () => { paletteLayer = null } })
   $('#palette-input').value = initial
   renderPalette()
   $('#palette-input').focus()
   // Open at once so keys typed meanwhile land in the palette; repaint when a stale tree arrives.
-  if (state.treeStale) ensureTree().then(() => { if (!el.hidden) renderPalette(state.palette.items[state.palette.sel]?.p) })
+  if (state.treeStale) ensureTree().then(() => { if (paletteOpen()) renderPalette(state.palette.items[state.palette.sel]?.p) })
 }
 
 function renderPalette(keepPath) {
@@ -3622,25 +3563,7 @@ function paintPalette() {
   syncPaletteFoot()
 }
 
-function closePalette() {
-  const el = $('#palette')
-  if (el.hidden || el.classList.contains('closing')) return
-  const back = paletteReturn
-  paletteReturn = null
-  const finish = () => {
-    el.classList.remove('closing')
-    el.inert = false
-    el.hidden = true
-    if (back?.isConnected) back.focus({ preventScroll: true })
-  }
-  if (reducedMotion.matches) return finish()
-  // A fading palette is already closed: inert keeps keys typed during the fade out of its input.
-  el.classList.add('closing')
-  el.inert = true
-  if (back?.isConnected) back.focus({ preventScroll: true })
-  clearTimeout(paletteCloseTimer)
-  paletteCloseTimer = setTimeout(finish, 160)
-}
+function closePalette() { O.closeLayer(paletteLayer) }
 
 function choosePalette(i, alt = false) {
   const it = state.palette.items[i]
@@ -3763,28 +3686,23 @@ function applyLayout(changed = false) {
   $('#git-pin').setAttribute('aria-pressed', pinned)
   $('#git-pin').title = pinned ? 'Unpin: open the Git panel as a drawer' : 'Pin the Git panel beside the review'
   markRail()
-  if (!$('#settings').hidden) renderSettings()
+  if (settingsOpen()) renderSettings()
 }
 async function saveSetting(patch) {
   Object.assign(state.config, patch)
   try { await post('/api/config', patch); setStatus('Settings saved', 'ok') } catch (e) { setStatus(e.message, 'err') }
 }
 
-// The control that opened Settings; closing hands focus back to it, as the dialogs already do.
-let settingsReturn = null
-function closeSettings() {
-  $('#settings').hidden = true
-  const back = settingsReturn
-  settingsReturn = null
-  if (back?.isConnected) back.focus({ preventScroll: true })
-}
+// Settings is a layer: overlay.js traps Tab, makes the page inert and hands focus back to the opener.
+let settingsLayer = null
+const settingsOpen = () => !!settingsLayer && !settingsLayer.closed
+function closeSettings() { O.closeLayer(settingsLayer); settingsLayer = null }
 function openSettings() {
-  $('#help').hidden = true
+  if (settingsOpen()) return
+  if (helpOpen()) closeHelp()
   toggleThemes(false)
-  if ($('#settings').hidden) settingsReturn = document.activeElement
-  $('#settings').hidden = false
+  settingsLayer = O.openLayer($('#settings'), { focus: () => $('#settings .set-body') })
   renderSettings()
-  $('#settings .set-body').focus?.({ preventScroll: true })
 }
 function showSettingsPane(pane) {
   $('#settings .set-body').scrollTop = 0
@@ -3912,12 +3830,12 @@ $('#queue').addEventListener('contextmenu', e => {
   popMenu([
     sec === 'staged' ? { label: 'Unstage', run: () => unstage(paths) } : { label: sec === 'merge' ? 'Mark resolved (stage)' : 'Stage', run: () => stageIn(sec, paths) },
     ...(c?.code === '??' ? [{ label: 'Add intent to add (git add -N)', run: () => G.intentToAdd(paths) }] : []),
-    ...(sec === 'work' ? [{ label: c?.code === '??' ? 'Delete untracked file…' : 'Discard changes…', danger: true, run: () => discard(paths, true) }] : []),
     { sep: true },
     { label: 'Open file', run: () => openFile(path) },
     { label: 'Stash these files…', run: () => G.stashFiles(paths) },
     { label: 'Add to .gitignore', run: () => G.ignorePaths(paths) },
     { label: 'Copy path', run: () => copyText(path) },
+    ...(sec === 'work' ? [{ sep: true }, { label: c?.code === '??' ? 'Delete untracked file…' : 'Discard changes…', danger: true, run: () => discard(paths, true) }] : []),
   ], e.clientX, e.clientY, basename(path))
 })
 $('#search-input').oninput = () => scheduleSearch()
@@ -3971,43 +3889,29 @@ $('#search-results').addEventListener('keydown', e => {
 })
 // ---------- file menu ----------
 // Right-click a tree row: copy its name or path, or start a new file beside it. A folder creates inside itself.
-let fileMenuFor = null
-function closeFileMenu() { $('#file-menu').hidden = true; fileMenuFor = null }
 function openFileMenu(row, x, y) {
   const isDir = row.classList.contains('dir'), path = isDir ? row.dataset.dir : row.dataset.path
   const dir = isDir ? path : path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
-  fileMenuFor = { path, dir, isDir }
-  const m = $('#file-menu'), item = (a, label, extra = '', cls = '') => `<button class="menu-item ${cls}" data-a="${a}" role="menuitem">${label}${extra}</button>`
-  m.innerHTML = `<div class="menu-head" title="${esc(path)}"><span>${esc(basename(path))}</span></div>`
-    + item('new', `New file${isDir ? ' in folder' : ' here'}…`, '<kbd>⌘⌥N</kbd>') + item('folder', 'New folder…')
-    + '<div class="menu-sep"></div>'
-    + (isDir ? '' : item('side', 'Open to the side') + item('def', 'Open in default app') + item('ext', 'Open in editor…') )
-    + item('reveal', 'Reveal in file manager')
-    + '<div class="menu-sep"></div>'
-    + item('rename', 'Rename or move…') + (isDir ? '' : item('dup', 'Duplicate…')) + item('del', isDir ? 'Delete folder…' : 'Delete…', '', 'danger')
-    + '<div class="menu-sep"></div>'
-    + item('ignore', 'Add to .gitignore')
-    + item('name', 'Copy name') + item('rel', 'Copy relative path') + item('abs', 'Copy absolute path')
-  m.hidden = false
-  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'
-  m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 8)) + 'px'
-  m.querySelector('.menu-item').focus()
-}
-async function runFileMenu(a) {
-  const { path, dir, isDir } = fileMenuFor
-  closeFileMenu()
-  if (a === 'new') return fileAction('create', dir)
-  if (a === 'folder') return FO.newFolder(dir)
-  if (a === 'side') return FO.openSide(path)
-  if (a === 'def') return FO.openDefault(path)
-  if (a === 'ext') return FO.openExternal(path)
-  if (a === 'reveal') return FO.reveal(path)
-  if (a === 'rename') return FO.rename(path)
-  if (a === 'dup') return FO.duplicate(path)
-  if (a === 'del') return FO.remove(path, isDir)
-  if (a === 'ignore') return G.ignorePaths([path])
-  const text = a === 'name' ? basename(path) : a === 'rel' ? path : (state.status?.root || '').replace(/\/$/, '') + '/' + path
-  try { await copyText(text); setStatus('Copied ' + text) } catch (e) { setStatus(e.message, 'err') }
+  const copy = text => async () => { try { await copyText(text); setStatus('Copied ' + text) } catch (e) { setStatus(e.message, 'err') } }
+  O.openMenu({ x, y }, [
+    { label: `New file${isDir ? ' in folder' : ' here'}…`, kbd: '⌘⌥N', run: () => fileAction('create', dir) },
+    { label: 'New folder…', run: () => FO.newFolder(dir) },
+    { sep: true },
+    !isDir && { label: 'Open to the side', run: () => FO.openSide(path) },
+    !isDir && { label: 'Open in default app', run: () => FO.openDefault(path) },
+    !isDir && { label: 'Open in editor…', run: () => FO.openExternal(path) },
+    { label: 'Reveal in file manager', run: () => FO.reveal(path) },
+    { sep: true },
+    { label: 'Rename or move…', run: () => FO.rename(path) },
+    !isDir && { label: 'Duplicate…', run: () => FO.duplicate(path) },
+    { label: 'Add to .gitignore', run: () => G.ignorePaths([path]) },
+    { sep: true },
+    { label: 'Copy name', run: copy(basename(path)) },
+    { label: 'Copy relative path', run: copy(path) },
+    { label: 'Copy absolute path', run: copy((state.status?.root || '').replace(/\/$/, '') + '/' + path) },
+    { sep: true },
+    { label: isDir ? 'Delete folder…' : 'Delete…', danger: true, run: () => FO.remove(path, isDir) },
+  ], { head: basename(path) })
 }
 $('#tree').addEventListener('contextmenu', e => {
   const row = e.target.closest('.tnode')
@@ -4015,13 +3919,6 @@ $('#tree').addEventListener('contextmenu', e => {
   e.preventDefault()
   openFileMenu(row, e.clientX, e.clientY)
 })
-$('#file-menu').addEventListener('click', e => { const b = e.target.closest('.menu-item'); if (b) runFileMenu(b.dataset.a) })
-$('#file-menu').addEventListener('keydown', e => {
-  const items = [...document.querySelectorAll('#file-menu .menu-item')], i = items.indexOf(document.activeElement)
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus() }
-})
-document.addEventListener('mousedown', e => { if (!$('#file-menu').hidden && !e.target.closest('#file-menu')) closeFileMenu() })
-window.addEventListener('blur', closeFileMenu)
 
 $('#tree').addEventListener('mousedown', e => {
   const r = e.target.closest('.tnode')
@@ -4085,15 +3982,15 @@ $('#diff').addEventListener('click', e => {
 })
 // What a file header keeps out of sight: opening it, its history, more context, and discarding.
 function fileMenu(i, anchor) {
-  const f = state.diffFiles[i], r = anchor.getBoundingClientRect(), sc = scope()
+  const f = state.diffFiles[i], sc = scope()
   const live = LIVE.includes(sc) && state.changes.has(f.path)
-  popMenu([
+  O.openMenu(anchor, [
     !f.isDeleted && { label: 'Open file', kbd: 'o', run: () => openFile(f.path, { fromReview: true }) },
     state.status?.git && { label: 'File history', run: () => openFileHistory(f.path) },
     f.hunks.length && { label: f.ctx === 100000 ? 'Context lines: whole file — back to 3 lines' : `Context lines: ${f.ctx || 3} — show more`, run: () => expandFile(i) },
     live && { sep: true },
-    live && { label: sc === 'worktree' ? 'Discard unstaged changes' : 'Discard all changes to this file', danger: true, run: () => discard([f.path], sc === 'worktree') },
-  ].filter(Boolean), r.right - 220, r.bottom + 4)
+    live && { label: sc === 'worktree' ? 'Discard unstaged changes…' : 'Discard all changes to this file…', danger: true, run: () => discard([f.path], sc === 'worktree') },
+  ], { align: 'end', label: 'File actions' })
 }
 $('#diff').addEventListener('click', e => {
   if (e.target.closest('[data-empty="sync"]')) $('#sync').click()
@@ -4174,8 +4071,7 @@ $('#search-contents').onclick = () => { const q = $('#file-filter').value.trim()
 // The "⋯" menu holds secondary controls and mobile overflow actions, keeping the top bar quiet.
 $('#more-open').onclick = e => {
   e.stopPropagation()
-  const r = e.currentTarget.getBoundingClientRect()
-  popMenu([
+  O.openMenu(e.currentTarget, [
     ...(compact.matches ? [
       { label: 'Branches…', run: () => toggleBranchPop(true) },
       { label: 'Git panel', kbd: '⌘J', run: () => toggleGit() },
@@ -4188,45 +4084,45 @@ $('#more-open').onclick = e => {
     { sep: true },
     { label: 'Command palette…', kbd: '⌘⇧P', run: () => openPalette('>') },
     { label: 'Switch repository…', kbd: '⌘⇧O', run: () => $('#repo').click() },
+    { sep: true },
     { label: 'Fetch all remotes', run: () => gitAction({ action: 'fetch' }, $('#sync')) },
-  ], r.right - 220, r.bottom + 6)
+  ], { align: 'end', label: 'More' })
 }
 
 // Sync is one button; fetching, pulling and pushing on their own live behind its caret.
 $('#sync-more').onclick = e => {
   e.stopPropagation()
-  const r = e.currentTarget.getBoundingClientRect(), s = state.status || {}
-  popMenu([
+  const s = state.status || {}
+  O.openMenu(e.currentTarget, [
     { label: `Fetch all remotes${s.fetchedAt ? ` · last ${ago(s.fetchedAt)}` : ''}`, run: () => gitAction({ action: 'fetch' }, $('#sync')) },
     // Without an upstream there is nothing to pull and a plain push fails; a detached HEAD offers fetch only.
     ...(upstream() ? [
       { label: 'Pull', run: () => gitAction({ action: 'pull' }, $('#sync')) },
       { label: 'Push', run: () => gitAction({ action: 'push' }, $('#sync')) },
     ] : s.tracking ? [{ label: 'Publish', run: () => gitAction({ action: 'publish' }, $('#sync')) }] : []),
-  ], r.left, r.bottom + 6)
+  ], { label: 'Sync' })
 }
 
 // View options: layout, view mode, whitespace, wrapping, word marks, and file filters.
 $('#view-open').onclick = e => {
   e.stopPropagation()
-  const r = e.currentTarget.getBoundingClientRect(), on = v => (v ? '✓  ' : '    ')
-  const cfg = (k, label) => ({ label: on(state.config[k] !== false) + label, run: () => { const was = state.config[k]; state.config[k] = was === false; post('/api/config', { [k]: state.config[k] }).catch(e => { state.config[k] = was; setStatus(e.message, 'err'); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() }); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() } })
-  popMenu([
-    { label: on(!state.fileView) + 'Hunks view', run: () => setFileView(false) },
-    { label: on(state.fileView) + 'Whole file view', run: () => setFileView(true) },
-    { label: on(state.config.diffMode !== 'split') + 'Stacked diff', run: () => setDiffMode('unified') },
-    { label: on(state.config.diffMode === 'split') + 'Split diff', run: () => setDiffMode('split') },
+  const cfg = (k, label) => ({ label, checked: state.config[k] !== false, run: () => { const was = state.config[k]; state.config[k] = was === false; post('/api/config', { [k]: state.config[k] }).catch(e => { state.config[k] = was; setStatus(e.message, 'err'); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() }); for (const f of state.diffAll || []) for (const h of f.hunks) h.colored = false; loadDiff() } })
+  O.openMenu(e.currentTarget, [
+    { label: 'Hunks view', radioGroup: 'view', checked: !!(!state.fileView), run: () => setFileView(false) },
+    { label: 'Whole file view', radioGroup: 'view', checked: !!(state.fileView), run: () => setFileView(true) },
+    { label: 'Stacked diff', radioGroup: 'layout', checked: !!(state.config.diffMode !== 'split'), run: () => setDiffMode('unified') },
+    { label: 'Split diff', radioGroup: 'layout', checked: !!(state.config.diffMode === 'split'), run: () => setDiffMode('split') },
     { sep: true },
-    { label: on($('#ignore-ws').checked) + 'Hide whitespace changes', run: () => { $('#ignore-ws').checked = !$('#ignore-ws').checked; loadDiff() } },
-    { label: on(state.wrap) + 'Wrap long lines', run: () => { const b = $('#word-wrap'); b.checked = !b.checked; b.dispatchEvent(new Event('change')) } },
+    { label: 'Hide whitespace changes', checked: !!($('#ignore-ws').checked), run: () => { $('#ignore-ws').checked = !$('#ignore-ws').checked; loadDiff() } },
+    { label: 'Wrap long lines', checked: !!(state.wrap), run: () => { const b = $('#word-wrap'); b.checked = !b.checked; b.dispatchEvent(new Event('change')) } },
     cfg('wordDiff', 'Mark changed words'),
     cfg('renames', 'Detect renames'),
     { sep: true },
     ...[['all', 'Show all files'], ['new', 'Show only new files'], ['modified', 'Show only modified files'], ['deleted', 'Show only deleted files'], ['renamed', 'Show only renamed files'], ['noted', 'Show only files with notes']]
-      .map(([v, label]) => ({ label: on($('#diff-status').value === v) + label, run: () => { const sel = $('#diff-status'); sel.value = v; sel.dispatchEvent(new Event('change')) } })),
+      .map(([v, label]) => ({ label, checked: $('#diff-status').value === v, radioGroup: 'status', run: () => { const sel = $('#diff-status'); sel.value = v; sel.dispatchEvent(new Event('change')) } })),
     { sep: true },
     { label: 'Collapse or expand all files', run: () => $('#diff-collapse').click() },
-  ], r.right - 220, r.bottom + 6)
+  ], { align: 'end', label: 'View options' })
 }
 $('#theme-open').onclick = e => { e.stopPropagation(); toggleThemes() }
 $('#theme-filter').oninput = () => { themeSel = 0; renderThemes() }
@@ -4246,7 +4142,7 @@ $('#theme-list').addEventListener('mousemove', e => {
 $('#theme-list').onclick = e => { const t = e.target.closest('[data-theme-id]'); if (t) setTheme(t.dataset.themeId) }
 // Picking a theme re-renders the list, so a detached click target still counts as inside the picker.
 document.addEventListener('click', e => { if (!$('#theme-pop').hidden && e.target.isConnected && !e.target.closest('#theme-pop')) toggleThemes(false) })
-osLight.addEventListener('change', () => { applyTheme(); if (!$('#theme-pop').hidden) renderThemes(); if (!$('#settings').hidden) renderSettings() })
+osLight.addEventListener('change', () => { applyTheme(); if (!$('#theme-pop').hidden) renderThemes(); if (settingsOpen()) renderSettings() })
 // Clicks inside commit details, shared by the History tab and the Log view. Returns false if unhandled.
 // Soft reset backs the branch up and keeps the undone work staged, but it rewrites history, so it asks.
 async function resetHere(hash) {
@@ -4294,8 +4190,9 @@ function commitFileContext(e, hash, inLog) {
   popMenu([
     { label: 'Show this file in the diff', run: () => { state.fromLog = inLog; goCommitFile(hash, path).then(() => { state.fromLog = inLog; if (inLog) showInspLog() }) } },
     { label: 'View the file at this commit', run: () => viewAtCommit(hash, path) },
-    { label: 'Restore it to the working tree…', danger: true, run: () => restoreFromCommit(hash, path) },
     { label: 'Show history of this file', run: () => openFileHistory(path) },
+    { sep: true },
+    { label: 'Restore it to the working tree…', danger: true, run: () => restoreFromCommit(hash, path) },
   ], e.clientX, e.clientY, basename(path))
   return true
 }
@@ -4548,14 +4445,8 @@ $('#bp-new').onclick = async () => {
   const name = await ask({ title: 'Name the new branch', ok: 'Create', html: '<p class="note">Starts from the current commit.</p>', input: { label: 'Branch name', placeholder: 'feature/name' } })
   if (name) await gitAction({ action: 'branch:create', from: name })
 }
-$('#ref-menu').addEventListener('click', e => { const b = e.target.closest('.menu-item'); if (b && menuFor) runRefAction(+b.dataset.i) })
-$('#ref-menu').addEventListener('keydown', e => {
-  const items = [...document.querySelectorAll('#ref-menu .menu-item')], i = items.indexOf(document.activeElement)
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus() }
-})
 document.addEventListener('click', e => {
-  if (!e.target.isConnected || e.target.closest('#ref-menu')) return
-  if (!$('#ref-menu').hidden && !e.target.closest('[data-more], .bp-row')) closeRefMenu()
+  if (!e.target.isConnected || e.target.closest('.menu')) return
   if (!$('#branch-pop').hidden && !e.target.closest('#branch-pop')) toggleBranchPop(false)
   if (!$('#repo-pop').hidden && !e.target.closest('#repo-pop')) toggleRepoPop(false)
   })
@@ -4688,11 +4579,10 @@ $('#save').onclick = () => saveFile()
 // them by file type); the menu lists the ones that apply and presses them.
 $('#file-more').onclick = e => {
   e.stopPropagation()
-  const r = e.currentTarget.getBoundingClientRect()
   const items = [['#note-add', 'Add a note for the agent…', '⌘⌥M'], ['#open-ext', 'Open in another app…'], ['#file-history', 'File history'], ['#blame-toggle', 'Blame'], ['#eol', 'Line endings'], ['#json-format', 'Format JSON']]
     .map(([sel, label, kbd]) => ({ b: $(sel), label, kbd })).filter(x => x.b && !x.b.hidden)
-    .map(({ b, label, kbd }) => ({ label: b.id === 'eol' ? `${label}: ${b.textContent.trim()} — convert` : b.id === 'blame-toggle' ? (b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true' ? '✓  ' : '    ') + label : label, kbd, run: () => b.click() }))
-  popMenu(items, r.right - 240, r.bottom + 4)
+    .map(({ b, label, kbd }) => ({ label: b.id === 'eol' ? `${label}: ${b.textContent.trim()} — convert` : label, kbd, ...(b.id === 'blame-toggle' ? { checked: b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true' } : {}), run: () => b.click() }))
+  O.openMenu(e.currentTarget, items, { align: 'end', label: 'File actions' })
 }
 $('#refresh').onclick = refreshAll
 // A compact window uses one pane at a time. Restore the desktop preference
@@ -4732,10 +4622,8 @@ $('#git-close').onclick = () => toggleGit(false)
 $('#git-pin').onclick = () => { saveSetting({ gitPinned: !gitPinned() }); applyLayout(true) }
 $('#settings-open').onclick = openSettings
 document.querySelector('[data-open-settings]').onclick = openSettings
-let settingsDown = null // a drag that starts in the card and ends on the backdrop must not close it
-$('#settings').addEventListener('mousedown', e => { settingsDown = e.target })
 $('#settings').addEventListener('click', e => {
-  if ((e.target === $('#settings') && settingsDown === $('#settings')) || e.target.closest('[data-close]')) { closeSettings(); return }
+  if (e.target.closest('[data-close]')) { closeSettings(); return }
   const t = e.target.closest('[data-theme-id]')
   if (t) { setTheme(t.dataset.themeId).then(renderSettings); renderSettings(); return }
   const nav = e.target.closest('.set-nav [data-pane]')
@@ -4842,22 +4730,7 @@ for (const side of ['tree', 'git']) {
   }
 }
 $('#commit').onclick = () => doCommit(!!state.config.commitAll && !changeTally().staged.length)
-$('#commit-more').onclick = () => { toggleCommitMenu($('#commit-menu').hidden) }
-$('#commit-menu').addEventListener('keydown', e => {
-  const items = [...document.querySelectorAll('#commit-menu .menu-item:not(:disabled)')], i = items.indexOf(document.activeElement)
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus() }
-})
-$('#commit-menu').addEventListener('click', e => {
-  const act = e.target.closest('[data-c]')?.dataset.c
-  toggleCommitMenu(false)
-  if (act === 'staged') doCommit(false)
-  else if (act === 'all') doCommit(true)
-  else if (act === 'amend') amend()
-  else if (act === 'amend-cancel') { state.amending = false; $('#commit-message').value = ''; G.fillTemplate(); $('#commit-message').dispatchEvent(new Event('input')); renderCommit() }
-  else if (act === 'amend-keep') { gitAction({ action: 'amend:noedit', ...G.commitOpts() }, $('#commit')) }
-  else if (act === 'undo') undoLastCommit()
-})
-document.addEventListener('click', e => { if (!e.target.closest('#commit-menu, #commit-more')) toggleCommitMenu(false) })
+$('#commit-more').onclick = e => O.openMenu(e.currentTarget, commitMenuItems(), { align: 'end', label: 'Other ways to commit' })
 $('#commit-all').onchange = async () => {
   state.config.commitAll = $('#commit-all').checked
   renderCommit()
@@ -4892,27 +4765,18 @@ async function forcePush(lease) {
   })
   if (ok) await gitAction({ action: lease ? 'push:lease' : 'push:force' }, $('#push'))
 }
-function togglePushMenu(open) {
-  const m = $('#push-menu')
-  m.hidden = !open
-  $('#push-more').setAttribute('aria-expanded', String(open))
-  if (!open) return
-  m.innerHTML = G.pushMenuHTML()
-  const r = $('#push-more').getBoundingClientRect()
-  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + 'px'
-  m.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8)) + 'px'
-  m.querySelector('.menu-item').focus()
+// Push options: setting an upstream and tags first; the force pushes last, after a separator, each behind a confirmation.
+function pushMenuItems() {
+  const rs = state.status?.remotes || [], push = o => () => gitAction({ action: 'push', ...o }, $('#push'))
+  return [
+    { id: 'tags', label: 'Push with tags', title: 'git push --tags', run: push({ tags: true }) },
+    ...rs.map(r => ({ id: 'up:' + r, label: `Push to ${r} and set upstream`, title: `git push -u ${r} <branch>`, run: push({ setUpstream: true, remote: r }) })),
+    { sep: true },
+    { id: 'lease', label: 'Force push with lease…', title: 'git push --force-with-lease', danger: true, run: () => forcePush(true) },
+    { id: 'force', label: 'Force push (no lease)…', title: 'git push --force', danger: true, run: () => forcePush(false) },
+  ]
 }
-$('#push-more').onclick = () => { togglePushMenu($('#push-menu').hidden) }
-$('#push-menu').addEventListener('click', e => {
-  const p = e.target.closest('[data-p]')?.dataset.p
-  togglePushMenu(false)
-  if (p === 'tags') gitAction({ action: 'push', tags: true }, $('#push'))
-  else if (p?.startsWith('up:')) gitAction({ action: 'push', setUpstream: true, remote: p.slice(3) }, $('#push'))
-  else if (p) forcePush(p === 'lease')
-})
-document.addEventListener('click', e => { if (!e.target.closest('#push-menu, #push-more')) togglePushMenu(false) })
-$('#push-menu').addEventListener('keydown', e => { if (e.key === 'Tab') { e.preventDefault(); togglePushMenu(false); $('#push-more').focus({ preventScroll: true }) } })
+$('#push-more').onclick = e => O.openMenu(e.currentTarget, pushMenuItems(), { align: 'end', label: 'Push options' })
 setInterval(renderTracking, 30000)
 $('#merge').onclick = () => G.integrate($('#branch-select').value, 'merge')
 $('#rebase').onclick = () => G.integrate($('#branch-select').value, 'rebase')
@@ -4961,12 +4825,6 @@ $('#diff-collapse').onclick = () => {
 }
 document.querySelectorAll('.layout-switch button').forEach(b => b.onclick = () => setDiffMode(b.dataset.layout))
 for (const id of ['#diff-from', '#diff-to', '#diff-commit']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') loadDiff() })
-// Tab cycles through the open modal's controls instead of reaching the page behind it.
-function trapTab(e, sel) {
-  e.preventDefault()
-  const items = [...document.querySelectorAll(sel + ' button, ' + sel + ' input, ' + sel + ' select, ' + sel + ' textarea, ' + sel + ' a[href]')].filter(el => !el.disabled && !el.closest('[hidden]'))
-  nextInDialog(items, document.activeElement, e.shiftKey)?.focus()
-}
 // Tab lists: the arrow keys move between tabs. Activation stays with Enter, Space and click,
 // because the tabs are buttons; this only gives keyboard users the way across that mouse users have.
 document.addEventListener('keydown', e => {
@@ -4978,9 +4836,15 @@ document.addEventListener('keydown', e => {
   e.preventDefault()
   tabs[j]?.focus()
 })
-function openHelp() { $('#help').hidden = false; $('#help [data-close]').focus() }
+let helpLayer = null
+const helpOpen = () => !!helpLayer && !helpLayer.closed
+const closeHelp = () => { O.closeLayer(helpLayer); helpLayer = null }
+function openHelp() {
+  if (helpOpen()) return
+  helpLayer = O.openLayer($('#help'), { focus: () => $('#help [data-close]') })
+}
 $('#help-open').onclick = openHelp
-$('#help').onclick = e => { if (e.target === $('#help') || e.target.dataset.close !== undefined) $('#help').hidden = true }
+$('#help').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeHelp() })
 $('#gutter-base').onchange = () => {
   state.config.gutterBase = $('#gutter-base').value
   refreshGutter()
@@ -5011,25 +4875,13 @@ $('#palette-input').addEventListener('keydown', e => {
 })
 
 document.addEventListener('keydown', e => {
-  if (dlg) {
-    if (e.key === 'Escape') { e.preventDefault(); dlg.done(null) }
-    else if (e.key === 'Tab') trapTab(e, '#dialog')
-    return
-  }
-  if (e.key === 'Tab' && !$('#diagram').hidden) { trapTab(e, '#diagram'); return }
-  if (e.key === 'Tab' && !$('#help').hidden) { trapTab(e, '#help'); return }
-  if (e.key === 'Tab' && !$('#settings').hidden) { trapTab(e, '#settings'); return }
-  if (e.key === 'Escape' && !$('#file-menu').hidden) { e.preventDefault(); closeFileMenu(); return }
+  // An open layer (dialog, Settings, Help, the diagram, the palette) owns the keyboard: overlay.js already
+  // handled Esc and Tab, and nothing else reaches the page behind it. Settings still takes the ⌘ shortcuts.
+  const top = O.topLayer()
+  if (top && !(top.el.id === 'settings' && mod(e))) return
   // e.code, because ⌥N is a dead key on macOS. ⌘N itself belongs to the browser.
   if (mod(e) && e.altKey && e.code === 'KeyN') { e.preventDefault(); const d = state.selected || activeTab()?.path || ''; fileAction('create', d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : ''); return }
   if (e.key === 'Escape' && state.qsel.size && !typing(e)) { e.preventDefault(); state.qsel.clear(); renderQueue(); return }
-  if (e.key === 'Escape' && !$('#pull-menu').hidden) { e.preventDefault(); G.togglePullMenu(false); $('#pull-more').focus(); return }
-  if (e.key === 'Escape' && !$('#push-menu').hidden) { e.preventDefault(); togglePushMenu(false); $('#push-more').focus(); return }
-  if (e.key === 'Escape' && !$('#commit-menu').hidden) { e.preventDefault(); toggleCommitMenu(false); $('#commit-more').focus(); return }
-  if (!$('#palette').hidden && !$('#palette').classList.contains('closing')) return
-  // The expanded diagram owns the keyboard: Esc closes it, nothing else reaches the page behind.
-  if (!$('#diagram').hidden) { if (e.key === 'Escape') { e.preventDefault(); closeDiagram() } return }
-  if (!$('#settings').hidden && !mod(e) && e.key !== 'Escape') return
   if (mod(e)) {
     const k = e.key.toLowerCase()
     if (k === 'o' && e.shiftKey) { e.preventDefault(); toggleRepoPop() }
@@ -5050,7 +4902,7 @@ document.addEventListener('keydown', e => {
     else if (k === 'k' || k === 'p') { e.preventDefault(); openPalette() }
     else if (k === 'b') { e.preventDefault(); toggleTree() }
     else if (k === 'j') { e.preventDefault(); toggleGit() }
-    else if (e.key === ',') { e.preventDefault(); $('#settings').hidden ? openSettings() : closeSettings() }
+    else if (e.key === ',') { e.preventDefault(); settingsOpen() ? closeSettings() : openSettings() }
     else if (k === 'd') { e.preventDefault(); setMode(state.mode === 'diff' ? 'file' : 'diff') }
     else if (k === 's') { e.preventDefault(); saveFile() }
     else if (k === 'v' && e.shiftKey && state.mode === 'file' && isMarkdown(activeTab()?.path || '')) { e.preventDefault(); setPreview(!activeTab().preview) }
@@ -5059,21 +4911,20 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && find.open && e.target.id === 'editor') { e.preventDefault(); closeFind(false); return }
   if (e.key === 'Escape' && e.target.id === 'editor' && state.returnTo && state.returnTo === activeTab()?.path) { e.preventDefault(); backToReview(); return }
-  // Keys inside the branch popup and menu belong to their buttons (Enter activates the focused item).
-  if (e.key !== 'Escape' && e.target.closest?.('#ref-menu, #branch-pop')) return
-  if (e.key === 'Escape' && (!$('#ref-menu').hidden || !$('#branch-pop').hidden)) { e.preventDefault(); if (!$('#ref-menu').hidden) closeRefMenu(); else { toggleBranchPop(false); $('#branch').focus() } return }
-  if (e.key === 'Escape' && !$('#settings').hidden) { e.preventDefault(); closeSettings(); return }
+  // Keys inside the branch popup belong to its rows (Enter activates the focused one).
+  if (e.key !== 'Escape' && e.target.closest?.('#branch-pop')) return
+  if (e.key === 'Escape' && !$('#branch-pop').hidden) { e.preventDefault(); toggleBranchPop(false); $('#branch').focus(); return }
   if (e.key === 'Escape' && compact.matches && !$('.desk').classList.contains('no-tree') && !typing(e)) {
     e.preventDefault()
     revealCanvas()
     $('#tree-toggle').focus()
     return
   }
-  if (e.key === 'Escape' && gitOpen() && !$('.desk').classList.contains('pinned') && $('#help').hidden && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
-  if (e.key === 'Escape' && state.mode === 'diff' && state.fromLog && !typing(e) && $('#help').hidden) { e.preventDefault(); setMode('log'); return }
+  if (e.key === 'Escape' && gitOpen() && !$('.desk').classList.contains('pinned') && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
+  if (e.key === 'Escape' && state.mode === 'diff' && state.fromLog && !typing(e) && !helpOpen()) { e.preventDefault(); setMode('log'); return }
   if (e.key === 'Escape') {
     const inRepo = !!e.target.closest?.('#repo-pop')
-    $('#help').hidden = true; toggleThemes(false); toggleRepoPop(false)
+    toggleThemes(false); toggleRepoPop(false)
     if (inRepo) $('#repo').focus() // the filter just hid; hand focus back to the button that opened it
     else if (typing(e)) e.target.blur()
     return
