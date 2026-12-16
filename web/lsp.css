@@ -11,12 +11,12 @@
 .lsp-notice.lsp-warn { color: var(--warn); }
 .lsp-notice.lsp-err { color: var(--del); }
 
-.lsp-group h5 { margin: var(--sp-5) 0 var(--sp-1); font: 500 var(--fs-1) var(--sans); color: var(--fg-2); }
+.lsp-group h5 { margin: var(--sp-5) 0 var(--sp-1); font: var(--fw-medium) var(--fs-1) var(--sans); color: var(--fg-2); }
 .lsp-srv { padding: var(--sp-3) 0; }
 .lsp-srv + .lsp-srv { border-top: 1px solid var(--border); }
 .lsp-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
 .lsp-name { display: grid; flex: 1 1 180px; min-width: 0; gap: var(--sp-0); }
-.lsp-name b { font-weight: 500; font-size: var(--fs-1); color: var(--fg); }
+.lsp-name b { font-weight: var(--fw-medium); font-size: var(--fs-1); color: var(--fg); }
 .lsp-name small { font: var(--fs-1) var(--mono); color: var(--meta); overflow-wrap: anywhere; }
 .lsp-msg { margin: var(--sp-2) 0 0; font-size: var(--fs-1); line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .lsp-hint { color: var(--fg-2); }
