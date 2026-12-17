@@ -1,6 +1,61 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-17)
+
+- **The title bar is for finding your place.** It holds the logo, repository, branch, Review / Editor / Log, ⌘K, the sidebar and Git panel toggles and ⋯. Fetch, Pull, Push, Sync, Publish, ahead/behind, the copy-branch button and "n/m staged" moved out of it; nothing was removed from the app.
+  - The branch button opens a branch popover that carries the remote: the branch with Copy, the upstream with ↑/↓, "Last fetched 3 min ago" (or "Never fetched"), Fetch / Pull / Push / Sync / Publish with spinners, then the filterable branch and tag list. `↑`/`↓` move, Enter switches (a dirty tree asks first), `⌘Enter` opens the row's actions, Esc returns focus.
+  - The status bar shows the branch with ↑a ↓b on the left (click opens the popover; the tooltip has the last fetch) and a `?` button on the right. Detached HEAD reads "Detached at 9208b4c"; during a rebase it names the branch being rebased.
+  - Persistent states are banners above the review: detached HEAD with "Create branch here…"; a merge, rebase, cherry-pick or revert in progress, naming source, target and step ("Rebasing feature/checkout onto main · step 2 of 5") with Continue / Skip / Abort and, when Continue is disabled, the reason as text; not a Git repository; no commits yet. The sidebar's operation bar is gone. If echo fails to start there is an error with Retry instead of endless skeletons.
+  - The Git panel docks as a column when the review keeps 760 px (480 px when pinned), and otherwise floats under the review toolbar with a click-away scrim. Closing it returns focus to what opened it.
+  - Phones (390 px): the branch stays visible in the title bar; the sidebar and Git panel are full-height sheets with a close button, a focus trap and an inert page behind.
+- **Review.**
+  - File headers show a status chip (A/M/D, R with `old → new`), the path with a dim folder and a strong file name that keeps the name when room runs out, +/− counts with the 5-block bar, "1 of 2 hunks staged" (or "Staged"), and always-visible Note, Stage file / Unstage file, discard and ⋯.
+  - Hunk headers read "2/3 · lines 30–45 · applyDiscount()", with a Staged chip on staged hunks. The current hunk has a soft accent background. Hunk actions are always visible (dimmer until current, hovered or focused) and show their keys.
+  - `s`, `u` and `d` stage, unstage and discard the current hunk and move to the next hunk that can still be acted on; focus stays in the diff after any action and after a note is saved or cancelled. `e` expands context around the current hunk; `o` (or double-click) opens it in the editor at its first changed line. `c` notes the hunk. A file with no hunks (binary, rename) is staged whole by `s` / `u`.
+  - A partly staged file is fully workable in All changes: its staged hunks (Unstage) come first, then the unstaged ones (Stage, Discard), under "Staged · n hunks" / "Unstaged · n hunks".
+  - "↕ 38 unchanged lines" rows between hunks and at the ends of a file offer Expand 20 ↑ / 20 ↓ / Show all; ⋯ › Expand all context does every file.
+  - Picking lines shows a checkbox in the gutter on hover and a bar "3 lines · Stage · Discard · Note · Esc"; Esc clears the pick.
+  - The toolbar is regrouped (scope and summary with "2 of 9 staged" · filter · Hunks/Files and layout · previous/next file, collapse all · a View options menu with real checkbox and radio items). The diff always stacks at 700 px and below, and the toolbar fits 390 px.
+  - The change trace left the title bar. It is now a 20 px change map under the review toolbar (View options › Change map, on by default), one Tab stop where ←/→/Home/End move between ticks and Enter jumps; each tick is labelled like "src/api/cart.ts, hunk 2 of 3".
+  - The status bar shows "file 1/9 · hunk 3/14" and "2 of 9 files staged"; `j`/`k`/`n`/`p` moves are announced to screen readers.
+  - Discarding a hunk shows "Discarded hunk · Restore"; the discard dialog names the hunk and previews its first changed lines. Binary files show their size and Open file. Empty scopes offer one action ("All 9 files are staged — Commit them", "Stage all changes", "Clear filter"). Folded generated or large files read "generated · 1,840 lines" with Show diff.
+- **Changes and commit.**
+  - The Changes list is one keyboard widget: one Tab stop, `↑`/`↓`/Home/End, Shift+`↑`/`↓` to extend the selection, Space to stage or unstage (a selection acts together), Enter for the diff, `⌘↵` for the editor, Backspace/Delete to discard after a confirm, `⌘A` to select a group. Focus moves to the next row after a stage. The sidebar went from about 56 Tab stops before the commit box to 19 in all.
+  - Rows show a stage checkbox (mixed for partly staged files), the status letter, the name with a dim folder, +n −n and a churn bar; Open and Discard appear on hover without moving the stats. A file in both groups lights its twin on hover. A staged rename is one row, "R policies.md ← notes.md", and stage, unstage and stash act on both paths.
+  - Groups are Staged / Unstaged / Conflicts, with sticky headers carrying counts and Stage all / Unstage all / Discard all…. The selection bar overlays the bottom of the list, so rows no longer jump.
+  - The commit composer reads "Commit to main · 4 files +16 −8": a summary field with a counter from 40 characters (amber past 72), a description that grows on focus (monospace, with a 72-column guide when the sidebar is wide), "7 unstaged files stay out ›", and "Commit 4 files ⌘↵". Amending shows "Amending 9208b4c · subject [Cancel]". Validation, the amend banner, the detached-HEAD warning and hints share one fixed slot, so the Commit button never moves. The commit menu is grouped (Commit & push `⌘⇧↵`, Stage all & commit, Amend…, Undo last commit).
+  - The filter row has labelled icons, a clear button and "n of m changed files match"; Search is a permanent rail tab. The Files footer names the selection and disables New / Rename / Delete with a reason. Phones get 44 px rows with actions always visible.
+- **Editor.**
+  - `⌘F` puts the cursor in Find straight away (it used to leave focus in the file, so typing edited it). Find has 28 px controls (40 px on touch) and wraps to two rows in a narrow pane.
+  - File tabs are real tabs: ←/→/Home/End on the strip, `⌃Tab` / `⌃⇧Tab` from anywhere in the editor, middle-click or Delete closes. Files with the same name show their folder. A dot marks unsaved files and turns into × on hover.
+  - The file bar no longer shifts when a file becomes dirty. Note, Open in another app, File history, Blame and Format JSON live in its ⋯ menu.
+  - New status bar items: Ln/Col (with the selection count; click for Go to line), indentation (click to choose), line endings (click to convert; the LF/CRLF button left the file bar), language and language-server state ("TypeScript · ready"; click for Settings › Languages) and the Vim mode.
+  - The inline blame note no longer prints the previous file's author on a tab switch, sits after the end of the line and hides when there is no room.
+  - Editor font sizes start at 13 px; a saved 11 or 12 is raised to 13.
+- **Log and history.**
+  - The Log is a table with a sticky header (Graph, Subject, Hash, Author, Date), at most two ref chips plus "+n", and a subject that keeps a minimum width. Graph lanes use neutral colours; past 16 lanes the extras converge on a dashed gutter.
+  - Commit details group Cherry-pick, New branch… and Copy first, and Revert, Reset… and Rebase from here… in a quieter "Rewrites history" group. Rebase from here… and Reset… are disabled with the reason when they cannot succeed. Mixed and hard reset list the commits they undo and how many are already pushed; rebase says how many commits it rewrites and how many are on a remote, and refusals appear inside the dialog.
+  - Log filters: Clear filters clears every filter, the summary names the active ones ("Author: Ada · 6 commits") and the Filters badge counts them all. On phones the bar is one row.
+  - Scoped review names what you are looking at ("Commit 9208b4c · Changelog entry 6", "main…feature/checkout"); × and Esc go back to where you came from.
+  - The Git panel's Sync, stash, remotes, worktrees and reflog rows no longer overlap; less-used actions are in ⋯ menus and remote URLs are visible. The Branches rail keeps its ⋯ visible, marks the current branch and keeps both ends of long names. Compare says "fully contained" for a merged branch and has a swap button.
+- **Palette, shortcuts and settings.**
+  - One command list drives the palette, the ⋯ menu and the keyboard shortcuts sheet, so they cannot disagree. New commands include Stage / Unstage / Discard hunk, Add note on hunk, Expand context around hunk, Open hunk in editor, Go to commit…, Toggle split diff and Copy notes for agent.
+  - The palette has a Files / Commands token instead of a typed `>` (Backspace on an empty box goes back; `⌘⇧P` opens in Commands). Files match the name first, then the whole path, with changed and recent files ranked higher. A plain word such as "stage" also finds commands. Empty results say so and how to search commands; "N more files" replaces a silent cut-off.
+  - The keyboard shortcuts sheet is generated from the command list: grouped, searchable, two columns.
+  - Settings can be searched across every pane; the Editor pane is split into Display, Typing, Saving and Tools. The ⋯ menu is grouped (View, Go, Git) with "Stop all echo processes…" last.
+  - The repository switcher always lists the current repository, has one heading per group, says "3 changed" or "Clean", and shows Stop on hover or with Delete. It and the theme picker are proper overlays now.
+- **Notifications and dialogs.**
+  - Results appear as toasts at the bottom right (full width on phones). Success and info go after 4 seconds, held while hovered; errors stay until dismissed and show Git's output with Copy details. Identical toasts within 2 seconds merge. Staging, unstaging and discarding only speak up when they fail. Git results use plain words ("Committed 0a35a93 on main", "Nothing to push", "No remotes to fetch").
+  - Buttons that start a Git action go busy and cannot fire twice; the status bar shows "Pushing…" with a spinner.
+  - Losing the server shows "Lost connection to echo. Reconnecting…", dims and blocks controls that change the repository, and says "Reconnected" when it returns.
+  - Every dialog has one anatomy (title, description, body, Cancel then primary). Destructive confirms use a red primary and start on Cancel. Dialogs stack, the page behind is inert, Esc closes only the top one, and focus returns to what opened it. At 480 px and below dialogs become bottom sheets.
+  - Every menu is one component with real checkbox and radio items, right-aligned shortcuts, Home/End and type-ahead, and flips to stay on screen.
+- **Look.**
+  - Denser chrome: the title bar, pane heads and review toolbar are 36 px; the status bar and hunk headers 28 px.
+  - Three font weights (400, 500, 600) and a brisker 140 ms hover.
+  - The Commit button and dialog primaries use each theme's own palette instead of echo ink's near-white in every theme. Syntax keywords in echo ink and paper are a muted violet, apart from the blue used for focus.
+  - Faint text (disclosure chevrons, separators) meets 3:1 contrast in all 32 themes. Text fields and the main panes show the same focus ring as buttons.
+- **Keys that changed.** `e` now expands context (it used to open the editor; that is `o`). `d` discards the current hunk. Esc closes a floating Git panel first, then leaves a scoped review.
 
 - **Watrian hardening pass.**
   - CI now also builds and tests on the Go minimum named in `go.mod` (1.26.9), not only on the release toolchain (`.go-version`, 1.27.5), so a newer-standard-library call cannot pass CI and break a source build (§28).
