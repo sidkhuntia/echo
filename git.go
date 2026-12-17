@@ -719,6 +719,15 @@ func (a *App) discard(paths []string, worktree bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Going back to HEAD, a path HEAD has is tracked even when the index dropped it: a staged
+	// deletion, or the old half of a staged rename, must come back rather than be "cleaned".
+	if !worktree && a.hasHead() {
+		inHead, err := a.git(append([]string{"ls-tree", "-r", "-z", "--name-only", "HEAD", "--"}, paths...)...)
+		if err != nil {
+			return "", err
+		}
+		out += "\x00" + inHead
+	}
 	inIndex := map[string]bool{}
 	for _, e := range strings.Split(out, "\x00") {
 		for p := e; p != ""; {

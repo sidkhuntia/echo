@@ -1670,3 +1670,30 @@ func TestMarkMerged(t *testing.T) {
 		t.Fatalf("got %+v", bs)
 	}
 }
+
+// Discarding a staged rename (both paths, as the Changes row sends them) puts the old file back, and
+// a staged deletion comes back too: neither path is in the index, but HEAD has it.
+func TestDiscardStagedRenameAndDeletion(t *testing.T) {
+	a := testRepo(t)
+	if _, err := a.git("mv", "keep.txt", "moved.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.discard([]string{"moved.txt", "keep.txt"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(a.root, "keep.txt")); err != nil {
+		t.Errorf("old path not restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(a.root, "moved.txt")); !os.IsNotExist(err) {
+		t.Error("new path survived discard")
+	}
+	if _, err := a.git("rm", "-q", "keep.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.discard([]string{"keep.txt"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(a.root, "keep.txt")); err != nil {
+		t.Errorf("staged deletion not restored: %v", err)
+	}
+}

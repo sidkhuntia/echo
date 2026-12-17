@@ -738,6 +738,8 @@ function advanceFrom(i) {
 // Nothing brings a discarded change back, so one file asks too, not just "Discard all".
 async function discard(paths, worktree) {
   if (!paths.length) return
+  // A staged rename is one row; going back to HEAD must restore its old path too, or half the move stays staged.
+  if (!worktree) paths = withRenamed(paths, state.changes)
   const rows = paths.map(p => state.changes.get(p)).filter(Boolean)
   const fresh = rows.filter(c => c.code === '??' || !worktree && c.code[0] === 'A').length
   const ok = await ask({
@@ -5533,10 +5535,12 @@ document.addEventListener('keydown', e => {
     $('#tree-toggle').focus()
     return
   }
-  // A floating Git panel is the topmost thing, so Esc closes it first; a docked, pinned one stays.
-  if (e.key === 'Escape' && gitOpen() && !(gitPinned() && gitDocked()) && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))) { e.preventDefault(); toggleGit(false); return }
-  // One exit from a scoped review (a commit or a range): Esc and the chip's × both go back to where it was opened from.
+  // Esc order: a floating Git panel sits over everything, so it closes first; then a scoped review (a commit or a
+  // range) goes back to where it was opened from, as its chip's × does; then a docked panel closes unless pinned.
+  const closesGit = e.key === 'Escape' && gitOpen() && !helpOpen() && (!typing(e) || e.target.closest('#git-panel'))
+  if (closesGit && !gitDocked()) { e.preventDefault(); toggleGit(false); return }
   if (e.key === 'Escape' && state.mode === 'diff' && ['commit', 'range'].includes(scope()) && !typing(e) && !helpOpen()) { e.preventDefault(); exitScoped(); return }
+  if (closesGit && !gitPinned()) { e.preventDefault(); toggleGit(false); return }
   if (e.key === 'Escape') {
     const inRepo = !!e.target.closest?.('#repo-pop')
     toggleThemes(false); toggleRepoPop(false)

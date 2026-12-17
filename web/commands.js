@@ -11,6 +11,8 @@ import * as G from './gitui.js'
 import * as Rp from './replace.js'
 import * as Ed from './editor.js'
 import { compareUI } from './compare.js'
+import { runOp } from './ops.js'
+import { withRenamed } from './changes.js'
 import * as Lsp from './lsp.js'
 
 // Groups appear once, in this order, in the palette and on the shortcuts sheet.
@@ -96,10 +98,10 @@ export function registry() {
     entry('git.compare', 'Compare branches…', 'Git', '', () => compareUI(), { keywords: 'diff range' }),
     entry('git.restore-discard', 'Restore the last discard', 'Git', '', git({ action: 'discard:restore' }), { keywords: 'undo' }),
     entry('git.undo-commit', 'Undo the last commit', 'Git', '', () => ctx.undoLastCommit(), { keywords: 'reset soft' }),
-    entry('git.stash', 'Stash all changes', 'Git', '', () => G.stashFiles([...s.changes.keys()])),
+    entry('git.stash', 'Stash all changes', 'Git', '', () => G.stashFiles(withRenamed([...s.changes.keys()], s.changes))),
     entry('git.reload', 'Reload', 'Git', '', () => ctx.refreshAll(), { keywords: 'refresh' }),
-    entry('git.continue', 'Continue the operation in progress', 'Git', '', () => ctx.gitAction({ action: `${s.status.operation}:continue` }), { when: () => !!s.status?.operation }),
-    entry('git.abort', 'Abort the operation in progress', 'Git', '', () => document.querySelector('#op-bar [data-op="abort"]')?.click(), { when: () => !!s.status?.operation }),
+    entry('git.continue', 'Continue the operation in progress', 'Git', '', () => runOp('continue'), { when: () => !!s.status?.operation }),
+    entry('git.abort', 'Abort the operation in progress', 'Git', '', () => runOp('abort'), { when: () => !!s.status?.operation }),
 
     // Editor
     entry('ed.save', 'Save file', 'Editor', '⌘S', () => ctx.saveFile()),
