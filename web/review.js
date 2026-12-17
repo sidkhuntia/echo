@@ -167,6 +167,35 @@ async function wholeOf(f, h) {
   try { return await wholeFiles.get(src) } catch (e) { wholeFiles.delete(src); throw e }
 }
 
+// Expansions survive a re-read of the diff (every status tick): each file remembers what was pulled in, keyed by
+// path and by a fingerprint of its diff text. The same text again re-applies them; any other text drops them.
+const kept = new Map() // path -> { sig, ops: [{ k, dir, want }], whole: Map(scope -> full) }
+const keptFor = f => {
+  const sig = f.sig0 ??= RD.fileSig(f) // the file as read, before the first expansion
+  let e = kept.get(f.path)
+  if (!e || e.sig !== sig) kept.set(f.path, e = { sig, ops: [], whole: new Map() })
+  return e
+}
+export async function restoreExpansions(files) {
+  const live = new Set()
+  for (const f of files) {
+    const e = kept.get(f.path)
+    if (!e) continue
+    if (e.sig !== RD.fileSig(f)) { kept.delete(f.path); continue }
+    live.add(f.path)
+    f.sig0 = e.sig
+    for (const op of e.ops) {
+      const h = f.hunks[op.k] || f.hunks[op.k - 1]
+      if (!h) break
+      const scope = RD.sourceOf(f, h).scope || ''
+      let full = e.whole.get(scope)
+      if (!full) { try { full = await wholeOf(f, h) } catch { break } e.whole.set(scope, full) }
+      RD.expandGap(f, op.k, op.dir, op.want, full)
+    }
+  }
+  for (const path of [...kept.keys()]) if (!live.has(path)) kept.delete(path)
+}
+
 // ops: [{ k, dir: 'up'|'down'|'all' }]. One redraw for all of them; the row that was clicked stays where it is.
 export async function expand(f, ops) {
   const i = ctx.state.diffFiles.indexOf(f)
@@ -179,10 +208,14 @@ export async function expand(f, ops) {
     for (const op of ops) {
       const g = RD.gaps(f).find(x => x.k === op.k)
       if (!g) continue
-      const full = await wholeOf(f, f.hunks[op.k] || f.hunks[op.k - 1])
+      const h = f.hunks[op.k] || f.hunks[op.k - 1]
+      const e = keptFor(f), full = await wholeOf(f, h)
+      e.whole.set(RD.sourceOf(f, h).scope || '', full)
       // "Show all" in the middle of a file pulls the lines into the hunk below, so the one above is left as it was.
-      const dir = op.dir === 'all' ? (f.hunks[op.k] ? 'up' : 'down') : op.dir
-      added += RD.expandGap(f, op.k, dir, op.dir === 'all' ? Infinity : RD.CHUNK, full)
+      const dir = op.dir === 'all' ? (f.hunks[op.k] ? 'up' : 'down') : op.dir, want = op.dir === 'all' ? Infinity : RD.CHUNK
+      const n = RD.expandGap(f, op.k, dir, want, full)
+      if (n) e.ops.push({ k: op.k, dir, want })
+      added += n
     }
   } catch (e) { return ctx.notify({ kind: 'error', title: 'Could not read more of ' + f.path, detail: e.message }) }
   if (!added) { ctx.setStatus('No more unchanged lines there'); }
@@ -447,7 +480,7 @@ export function addFileNote(path) {
 // One whole-file note on each of several files (the Changes selection bar).
 export function addFileNotes(paths) {
   if (!paths.length) return
-  noteDialog({ title: `Note on ${paths.length} files`, kicker: 'whole file', onSave: text => { for (const path of paths) review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(paths[0]) } })
+  noteDialog({ title: `Note on ${paths.length} files`, onSave: text => { for (const path of paths) review.notes.push({ id: newId(), path, side: 'new', line: 0, text, ts: Date.now(), done: false }); saveReview(paths[0]) } })
 }
 
 // A note on lines a..b (1-based, inclusive) of a file's text. Every place that can write a note on

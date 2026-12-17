@@ -43,8 +43,8 @@ export function remoteState(s) {
   if (!s || s.git === false) return none
   const remotes = s.remotes || []
   const t = s.tracking
-  if (isDetached(s.branch)) return { ...none, kind: 'detached', actions: remotes.length ? [{ id: 'fetch', label: 'Fetch' }] : [], why: 'Not on a branch, so there is nothing to pull or push.' }
-  if (!remotes.length) return { ...none, kind: 'no-remote', why: 'No remote yet. Add one under Tools in the Git panel to fetch, pull and push.' }
+  if (isDetached(s.branch)) return { ...none, kind: 'detached', actions: remotes.length ? [{ id: 'fetch', label: 'Fetch' }] : [], why: 'There is nothing to pull or push until you check out a branch.' }
+  if (!remotes.length) return { ...none, kind: 'no-remote', why: 'Add one under Tools in the Git panel to fetch, pull and push.' }
   const fetch = { id: 'fetch', label: 'Fetch' }
   if (!t || !t.upstream || t.gone) {
     return { ...none, kind: t?.gone ? 'gone' : 'no-upstream', upstream: t?.upstream || '', actions: [fetch, { id: 'publish', label: 'Publish branch', primary: true }],

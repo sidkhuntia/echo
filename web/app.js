@@ -508,7 +508,7 @@ async function discardAll() {
   if (!rows.length) return
   const fresh = rows.filter(c => c.code === '??').length
   const ok = await ask({
-    title: `Discard ${plural(rows.length, 'unstaged change')}`, kicker: 'no undo', tone: 'danger', ok: 'Discard all',
+    title: `Discard ${plural(rows.length, 'unstaged change')}`, tone: 'danger', ok: 'Discard all',
     html: `${fileListHTML(rows, 'work', 6, true)}<div class="slip-total"><span>${rows.length - fresh} edited · ${fresh} untracked</span><span>staged work is kept</span></div>`,
   })
   if (ok) gitAction({ action: 'discard', paths: rows.map(c => c.path), worktree: true })
@@ -709,7 +709,7 @@ async function stageMerge(paths, button) {
     } catch { /* unreadable (deleted by one side): nothing to check */ }
   }
   if (left.length) {
-    const ok = await ask({ title: 'Stage with markers left', kicker: 'marks stay', tone: 'warn', ok: 'Stage anyway',
+    const ok = await ask({ title: 'Stage with markers left', tone: 'warn', ok: 'Stage anyway',
       html: `<p>${left.length === 1 ? `<b>${esc(left[0])}</b> still holds` : `${plural(left.length, 'file')} still hold`} conflict markers. Staging marks ${left.length === 1 ? 'it' : 'them'} resolved, and the markers will be committed as text.</p>` })
     if (!ok) return
   }
@@ -724,7 +724,7 @@ const unstage = paths => { if (!paths.length) return; paths = withRenamed(paths,
 async function resolveWhole(paths, side) {
   if (!paths.length) return
   const ok = await ask({ title: paths.length === 1 ? `Take ${side} for ${basename(paths[0])}` : `Take ${side} for ${plural(paths.length, 'file')}`,
-    kicker: 'throws away', tone: 'warn', ok: `Take ${side}`,
+    tone: 'warn', ok: `Take ${side}`,
     html: `<p>The other side of ${paths.length === 1 ? `<b>${esc(paths[0])}</b>` : plural(paths.length, 'file')} is thrown away. A snapshot is kept first, so Restore brings it back.</p>${fileListHTML(paths.map(p => state.changes.get(p)).filter(Boolean), 'work', 6)}` })
   if (ok) gitAction({ action: 'resolve:' + side, paths })
 }
@@ -744,7 +744,7 @@ async function discard(paths, worktree) {
   const fresh = rows.filter(c => c.code === '??' || !worktree && c.code[0] === 'A').length
   const ok = await ask({
     title: paths.length === 1 ? `Discard changes to ${basename(paths[0])}` : `Discard changes to ${plural(paths.length, 'file')}`,
-    kicker: 'no undo', tone: 'danger', ok: 'Discard',
+    tone: 'danger', ok: 'Discard',
     html: `<p class="say">${worktree ? 'Unstaged changes go back to the index.' : 'Staged and unstaged changes go back to HEAD.'}${fresh ? ` ${plural(fresh, 'new file')} will be deleted.` : ''}</p>${fileListHTML(rows, worktree ? 'work' : 'staged', 6, true)}`,
   })
   if (ok) gitAction({ action: 'discard', paths, worktree })
@@ -793,6 +793,8 @@ async function fetchDiff(signal) {
     if (seq !== state.diffSeq) return
     // Git lists untracked files last; the sidebar runs in path order, so the review does too.
     if (LIVE.includes(sc)) state.diffAll.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    await R.restoreExpansions(state.diffAll) // context pulled in earlier stays while a file's diff is unchanged
+    if (seq !== state.diffSeq) return
     state.diffFiles = filterFiles(state.diffAll)
     renderDiff(anchor)
   } catch (e) {
@@ -2523,7 +2525,6 @@ function renderCommit() {
   }
   if (sl.dataset.html !== html) { sl.dataset.html = html; sl.innerHTML = html }
   sl.classList.toggle('has-bar', state.amending || (detached && !state.commitErr))
-  $('#revert-bar').hidden = true
 }
 $('#commit-notice').addEventListener('click', e => {
   const k = e.target.closest('[data-cd]')?.dataset.cd
@@ -2757,6 +2758,7 @@ function refActions(ref, kind) {
     a.push(['Cherry-pick its commits…', 'pickrange'])
     a.push([`Compare with ${cur}`, 'compare'])
   }
+  a.push(['Copy name', 'copy'])
   a.push(['Show in Log', 'log'])
   if (kind === 'local' && !isCur) a.push(['Delete…', 'delete', 'danger'])
   if (kind === 'remote') a.push([`Delete on ${ref.slice(0, ref.indexOf('/'))}…`, 'delete-remote', 'danger'])
@@ -2764,7 +2766,7 @@ function refActions(ref, kind) {
 }
 
 // Ref actions grouped for the menu: checkout; create and rename; integrate and compare; log; delete last.
-const refGroup = what => typeof what === 'object' ? 0 : ['new', 'tag', 'pushtag', 'rename'].includes(what) ? 1 : what === 'log' ? 3 : what.startsWith('delete') ? 4 : 2
+const refGroup = what => typeof what === 'object' ? 0 : ['new', 'tag', 'pushtag', 'rename'].includes(what) ? 1 : what === 'log' || what === 'copy' ? 3 : what.startsWith('delete') ? 4 : 2
 function openRefMenu(ref, kind, anchor) {
   const items = []
   let last = -1
@@ -2778,7 +2780,9 @@ function openRefMenu(ref, kind, anchor) {
 }
 async function runRefAction(ref, kind, what) {
   toggleBranchPop(false)
-  if (what === 'new') {
+  if (what === 'copy') {
+    try { await copyText(ref); setStatus('Copied ' + ref) } catch (e) { setStatus('Could not copy: ' + e.message, 'err') }
+  } else if (what === 'new') {
     const name = await ask({ title: 'Name the new branch', ok: 'Create', html: `<p class="note">Starts from <b>${esc(ref)}</b>.</p>`, input: { label: 'Branch name', placeholder: 'feature/name' } })
     if (name) await gitAction({ action: 'branch:create', from: name, to: ref })
   } else if (what === 'tag') {
@@ -2963,10 +2967,10 @@ async function toggleRepoPop(open = !repoPopOpen()) {
   toggleBranchPop(false)
   $('#repo-pop').classList.toggle('in-ws', !!BASE)
   placePop($('#repo-pop'), $('#repo'), 'start')
-  $('#repo').classList.add('open')
+  $('#repo').classList.add('open'); $('#repo').setAttribute('aria-expanded', 'true')
   $('#repo-filter').value = ''
   repos = []; repoSel = 0; repoState = 'loading' // no stale rows from the last open
-  repoLayer = O.openLayer($('#repo-pop'), { focus: () => $('#repo-filter'), onClose: () => { repoLayer = null; $('#repo').classList.remove('open') } })
+  repoLayer = O.openLayer($('#repo-pop'), { focus: () => $('#repo-filter'), onClose: () => { repoLayer = null; $('#repo').classList.remove('open'); $('#repo').setAttribute('aria-expanded', 'false') } })
   renderRepoPop()
   try {
     // Every repository open in echo: this workspace's own, then every repository in every
@@ -3423,6 +3427,9 @@ function detailHTML(hash) {
   const parents = d.parents.map(p => `<button class="c-link mono" data-go="${esc(p)}" title="Show parent ${esc(p)}">${esc(p.slice(0, 7))}</button>`).join(' ')
   const isHead = d.hash === state.status?.head
   const rbReason = rebaseBlockReason(d.hash)
+  // Until the plan endpoint has answered for the current refs the button is off and says so (checkRebasePlan repaints).
+  const rbPending = !rbReason && state.log.rebaseCheck.get(d.hash)?.key !== state.refsKey
+  if (rbPending) checkRebasePlan(d.hash)
   return `${d.body ? `<div class="c-body">${esc(d.body)}</div>` : ''}
     <div class="c-line"><span title="${esc(d.authorEmail)}">${esc(d.author)}</span> ${when(d.authorTime)}${by}</div>
     <div class="c-line mono c-hashline"><span class="c-hash" title="${esc(d.hash)}">${esc(d.hash)}</span></div>
@@ -3436,7 +3443,7 @@ function detailHTML(hash) {
       <span class="c-actgroup rewrite"><span class="c-grouplabel">Rewrites history</span>
         <button class="btn sm quiet" data-act="revert" title="Add a new commit that undoes this one">Revert</button>
         <button class="btn sm quiet" data-act="reset" ${isHead ? 'disabled' : ''} title="${isHead ? 'The branch is already at this commit; pick an older one to reset to' : 'Move the current branch back to this commit (soft, mixed or hard)'}">Reset…</button>
-        <button class="btn sm quiet" data-act="irebase" ${rbReason ? 'disabled' : ''} title="${esc(rbReason || 'Reorder, squash, reword or drop the commits from here to HEAD')}">Rebase from here…</button>
+        <button class="btn sm quiet" data-act="irebase" ${rbReason || rbPending ? 'disabled' : ''} title="${esc(rbReason || (rbPending ? 'Checking that this range can be rebased…' : 'Reorder, squash, reword or drop the commits from here to HEAD'))}">${rbPending ? 'Checking…' : 'Rebase from here…'}</button>
       </span>
       ${isHead ? '<span class="c-why">Branch is already at this commit</span>' : ''}
       ${rbReason ? `<span class="c-why">${esc(rbReason)}</span>` : ''}
@@ -4071,7 +4078,11 @@ function openSettings() {
   if (settingsOpen()) return
   if (helpOpen()) closeHelp()
   toggleThemes(false)
-  settingsLayer = O.openLayer($('#settings'), { focus: () => $('#settings .set-body') })
+  settingsLayer = O.openLayer($('#settings'), {
+    focus: () => $('#settings .set-body'),
+    // Esc in the search box clears what was typed; the next Esc closes Settings.
+    requestClose: layer => { const q = $('#settings-search'); if (document.activeElement === q && q.value) { q.value = ''; filterSettings() } else O.closeLayer(layer) },
+  })
   $('#settings-search').value = ''
   filterSettings()
   renderSettings()
@@ -4684,7 +4695,7 @@ async function viewAtCommit(hash, path) {
 }
 
 async function restoreFromCommit(hash, path) {
-  const ok = await ask({ title: `Restore ${basename(path)}`, kicker: 'overwrites', tone: 'warn', ok: 'Restore', html: `<p>The working-tree copy of <b>${esc(path)}</b> becomes the version from <span class="mono">${esc(hash.slice(0, 7))}</span>. What is there now is snapshotted first, so ⌘⇧P → Restore the last discard can bring it back.</p>` })
+  const ok = await ask({ title: `Restore ${basename(path)}`, tone: 'warn', ok: 'Restore', html: `<p>The working-tree copy of <b>${esc(path)}</b> becomes the version from <span class="mono">${esc(hash.slice(0, 7))}</span>. What is there now is snapshotted first, so ⌘⇧P → Restore the last discard can bring it back.</p>` })
   if (ok) gitAction({ action: 'restore:file', from: hash, paths: [path] })
 }
 
@@ -4762,12 +4773,6 @@ $('#history').addEventListener('click', e => {
   if (hash && detailClick(e, hash, false)) return
   const row = e.target.closest('.commit-row')
   if (row) selectCommit(row.dataset.hash, row.dataset.short)
-})
-$('#revert-bar').addEventListener('click', async e => {
-  const b = e.target.closest('[data-revert]')
-  if (!b) return
-  if (b.dataset.revert === 'revert:abort' && !await ask({ title: 'Abort the revert', kicker: 'goes back', tone: 'warn', ok: 'Abort', html: '<p>The revert stops and the repository returns to how it was before it started. Resolutions you made so far are dropped.</p>' })) return
-  gitAction({ action: b.dataset.revert })
 })
 $('#log-detail').addEventListener('click', e => detailClick(e, state.log.sel, true))
 $('#insp-log').addEventListener('click', e => {
@@ -5115,7 +5120,6 @@ $('#file-more').onclick = e => {
     .map(a => ({ ...a, run: run[a.id] }))
   O.openMenu(e.currentTarget, items, { align: 'end', label: 'File actions' })
 }
-$('#refresh').onclick = refreshAll
 // A compact window uses one pane at a time. Restore the desktop preference
 // when it grows, without writing transient widths or pinning to config.
 const touchRows = matchMedia('(pointer: coarse), (max-width: 520px)')
@@ -5160,7 +5164,13 @@ function syncSheets(opener = null) {
   }
   if (want) {
     const el = want === 'tree' ? $('#tree-panel') : $('#git-panel')
-    requestAnimationFrame(() => (O.visibleFocusables(el).find(b => b.getAttribute('aria-selected') === 'true') || O.visibleFocusables(el)[0])?.focus({ preventScroll: true }))
+    // Opened with a key: land on the first control (its ring shows). Opened by touch or pointer: focus the sheet
+    // itself, so no ring is left around a control nobody chose.
+    const viaKeys = O.lastInputWasKey()
+    requestAnimationFrame(() => {
+      if (viaKeys) (O.visibleFocusables(el).find(b => b.getAttribute('aria-selected') === 'true') || O.visibleFocusables(el)[0])?.focus({ preventScroll: true })
+      else { el.tabIndex = -1; el.focus({ preventScroll: true }) }
+    })
   } else if (prev.opener?.isConnected && (document.activeElement === document.body || prev.name && $(prev.name === 'tree' ? '#tree-panel' : '#git-panel').contains(document.activeElement))) {
     prev.opener.focus({ preventScroll: true })
   }

@@ -204,6 +204,25 @@ test('rows for the lines between hunks count them, and expanding grows the neigh
   assert.ok(!RD.gaps(f).some(x => x.k === 2))
 })
 
+test('a file fingerprint is stable for the same diff and changes with it, so expansions can be re-applied', () => {
+  const dir = repo({ 'h.txt': rows(60).join('\n') + '\n' })
+  const next = rows(60); next[4] = 'A'; next[50] = 'B'
+  writeFileSync(join(dir, 'h.txt'), next.join('\n') + '\n')
+  const diff = () => parseDiff(git(dir, '', 'diff', '--no-color'))[0]
+  const [a, b] = [diff(), diff()]
+  assert.equal(RD.fileSig(a), RD.fileSig(b))
+  const [whole] = parseDiff(git(dir, '', 'diff', '--no-color', '-U100000'))
+  const full = RD.fullOf(whole)
+  const sig = RD.fileSig(a)
+  RD.expandGap(a, 1, 'down', RD.CHUNK, full) // the fingerprint is of the diff as read: re-applying the same op on b gives the same file
+  RD.expandGap(b, 1, 'down', RD.CHUNK, full)
+  assert.deepEqual(a.hunks.map(h => h.lines.length), b.hunks.map(h => h.lines.length))
+  assert.equal(RD.fileSig(diff()), sig)
+  next[50] = 'C'
+  writeFileSync(join(dir, 'h.txt'), next.join('\n') + '\n')
+  assert.notEqual(RD.fileSig(diff()), sig)
+})
+
 test('after an action the review lands on the next hunk of the same kind', () => {
   const mk = (path, sides) => ({ path, hunks: sides.map(side => ({ side, lines: [] })) })
   const files = [mk('a', ['work', 'work', 'work']), mk('b', ['work'])]

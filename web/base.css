@@ -2,7 +2,6 @@
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 :root {
   interpolate-size: allow-keywords;
-  scrollbar-gutter: stable;
   text-wrap: pretty;
   overflow-wrap: break-word;
   font-synthesis: none;
@@ -36,12 +35,12 @@ body {
 .skip { position: absolute; left: var(--sp-2); top: -48px; z-index: 70; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font-size: var(--fs-1); transition: transform var(--dur-fast) var(--ease-out); }
 .skip:focus-visible { transform: translateY(48px); }
 .list, .insp, .diff-view, .log-rows, .log-detail, .palette-list, .dialog-files, .set-body, .xmodal-body, .code-view, .editor { overscroll-behavior: contain; scrollbar-gutter: stable; }
-.count, .meter, .tally, .track, .t-staged, .ws-row .n, .ws-chip em, .pos, .summary, .dstat, .gstat, .hrange, .find-count, .rp-n, .port, .stat, .set-note, .chip, .hunk .no, .gl, .side-no, .nline { font-variant-numeric: tabular-nums; }
+.count, .meter, .tally, .track, .ws-row .n, .ws-chip em, .pos, .summary, .dstat, .gstat, .hrange, .find-count, .port, .stat, .set-note, .chip, .hunk .no, .gl, .side-no, .nline { font-variant-numeric: tabular-nums; }
 
 /* ---------- keyboard focus: one 2px accent ring, outset on controls, inset on rows/panes ---------- */
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qrow:focus-visible, .tnode:focus-visible, .tab:focus-visible, .pitem:focus-visible, .th:focus-visible, .menu-item:focus-visible, .lrow:focus-visible, .commit-row:focus-visible,
-.nrow:focus-visible, .srow:focus-visible, .tseg:focus-visible, .set-theme:focus-visible, .set-nav button:focus-visible, .rp-row:focus-visible, .dfile-head:focus-visible,
+.nrow:focus-visible, .srow:focus-visible, .set-theme:focus-visible, .set-nav button:focus-visible, .dfile-head:focus-visible,
 .seg button:focus-visible, .tab .x:focus-visible, .hbtn:focus-visible, .git-rail button:focus-visible, .rail-switch button:focus-visible, .mode-switch button:focus-visible,
 .insp-switch button:focus-visible, .hunk .cm:focus-visible, .row:focus-visible, .tabline button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .field:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }

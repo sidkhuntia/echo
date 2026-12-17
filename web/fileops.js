@@ -39,7 +39,7 @@ export async function remove(path, isDir) {
   const dirty = c().state.tabs.filter(t => inDir(t.path, path) && t.content !== t.saved)
   const warn = dirty.length ? `<p><b>Unsaved edits in ${dirty.map(t => c().esc(t.path)).join(', ')} will be lost.</b></p>` : ''
   const ok = await c().ask({
-    title: isDir ? `Delete folder ${path}` : `Delete ${path}`, kicker: 'no undo here', tone: 'danger', ok: dirty.length ? 'Delete and discard' : 'Delete',
+    title: isDir ? `Delete folder ${path}` : `Delete ${path}`, tone: 'danger', ok: dirty.length ? 'Delete and discard' : 'Delete',
     html: (isDir ? `<p><b>${c().esc(path)}</b> and everything in it, ignored files included, will be deleted from disk. Tracked files can be restored with Git; untracked and ignored ones cannot.</p>` : '<p>The file is deleted from disk. If Git tracks it, you can restore it from Git; otherwise it is gone.</p>') + warn,
   })
   if (!ok) return

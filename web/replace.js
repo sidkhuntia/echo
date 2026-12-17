@@ -75,7 +75,7 @@ export async function replaceInFiles() {
   const note = (s.res.truncated ? '<p class="note">The results were capped, so some matches are not listed. Run the replace again afterwards to catch the rest.</p>' : '')
     + (skipped.length ? `<p class="note">${skipped.length} file${skipped.length === 1 ? ' has' : 's have'} unsaved edits in a tab and will be skipped: ${skipped.map(ctx.esc).join(', ')}.</p>` : '')
   const ok = await ctx.ask({
-    title: `Replace in ${ctx.plural(todo.length, 'file')}`, kicker: 'writes files', tone: 'warn', ok: 'Replace all',
+    title: `Replace in ${ctx.plural(todo.length, 'file')}`, tone: 'warn', ok: 'Replace all',
     html: `<p><code>${ctx.esc(s.ran.q)}</code> → <code>${ctx.esc(repl) || '(nothing)'}</code> in ${ctx.plural(nMatches, 'match', 'matches')}.${s.ran.regex ? ' $1-style groups apply.' : ''}</p><ul class="dialog-files">${todo.slice(0, 8).map(p => `<li><span class="p">${ctx.esc(p)}</span></li>`).join('')}${todo.length > 8 ? `<li class="more">…and ${todo.length - 8} more</li>` : ''}</ul>${note}<p class="note">Each file is saved only if it has not changed since it was read. Nothing is staged; the diff shows what changed.</p>`,
   })
   if (!ok) return

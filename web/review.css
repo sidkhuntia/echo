@@ -51,8 +51,10 @@
 .dbody { overflow-x: auto; max-width: 100%; container-type: inline-size; }
 .dfile.folded .dbody { display: none; }
 .dnote { padding: var(--sp-3) var(--sp-4); color: var(--meta); font-size: var(--fs-1); }
-.cf-note { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
-.cf-note .btn { flex: none; }
+.cf-note { line-height: 1.5; }
+/* The Editor link sits inside the sentence: inline, so the words around it keep normal spacing. */
+.cf-note .btn { display: inline; height: auto; min-height: 0; padding: 0 var(--sp-1); border: 0; background: none; color: var(--accent); text-decoration: underline; vertical-align: baseline; font: inherit; }
+.cf-note .btn:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
 .dimg { display: flex; gap: var(--sp-4); padding: var(--sp-3); background: repeating-conic-gradient(var(--hover) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .dimg figure { margin: 0; flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
 .dimg figcaption { font-size: var(--fs-1); color: var(--meta); }
@@ -130,7 +132,7 @@
 .hbtn.main:hover { background: var(--hover); border-color: var(--border-strong); color: var(--fg); }
 .hbtn.danger:hover, .hbtn.quiet.danger:hover { color: var(--del); background: var(--del-soft); border-color: transparent; }
 .hbtn:active:not(:disabled), .seg button:active, .th:active, .menu-item:active:not(:disabled), .pitem:active { background: var(--sel-bg); }
-.hbtn:disabled, .seg button:disabled, .th:disabled, .rp-stop:disabled, .tab .x:disabled { opacity: .4; cursor: default; pointer-events: none; }
+.hbtn:disabled, .seg button:disabled, .th:disabled, .tab .x:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .hacts .hbtn.danger { margin-left: 2px; }
 .hbtn.ok:hover { color: var(--add); border-color: var(--add-strong); }
 .hbtn.no:hover { color: var(--del); border-color: var(--del-strong); }

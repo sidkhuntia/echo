@@ -7,7 +7,6 @@
 .filter-note { padding: 0 var(--sp-3) var(--sp-1); font-size: var(--fs-1); color: var(--meta); flex: none; }
 #tree-collapse { display: none; }
 .rail-files #tree-collapse { display: inline-flex; }
-#refresh { display: none; }
 .list { flex: 1; overflow: auto; padding: 0 var(--sp-2) var(--sp-3); min-height: 0; }
 .files-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .qwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -53,7 +52,7 @@
 .qsum > :not(.qn) { flex: none; }
 .qbulk .btn.sm { padding: 0 var(--sp-1); }
 @container sidebar (max-width: 280px) { .qw { display: none; } }
-.qbulk { display: flex; gap: var(--sp-0); flex: none; }
+.qbulk { display: flex; align-items: center; gap: var(--sp-0); flex: none; }
 .qbulk .btn { color: var(--fg-2); }
 .qbulk .btn:hover:not(:disabled) { color: var(--fg); }
 .qlist { display: block; }
@@ -206,6 +205,7 @@
   /* the 72-column guide: only visible when the sidebar is wide enough to show column 72 */
   background-image: linear-gradient(to right, transparent calc(72ch + var(--sp-3)), var(--border) calc(72ch + var(--sp-3)), var(--border) calc(72ch + var(--sp-3) + 1px), transparent calc(72ch + var(--sp-3) + 1px));
 }
+#commit-body::placeholder { font-family: var(--sans); } /* the mono face is for typed text and the 72-column guide */
 #commit-body:focus { height: calc(6lh + 2 * var(--sp-2) + 2px); }
 @supports (field-sizing: content) {
   #commit-body:focus { field-sizing: content; height: auto; min-height: calc(4lh + 2 * var(--sp-2) + 2px); max-height: calc(8lh + 2 * var(--sp-2) + 2px); }
@@ -231,8 +231,6 @@
 .btn-split .caret { flex: none; width: var(--h-lg); padding: 0; border-radius: 0 var(--r-md) var(--r-md) 0; border-left: 1px solid var(--primary-line); }
 #commit:disabled { opacity: .4; cursor: default; }
 .btn-split:has(#commit:disabled) .caret { opacity: .4; }
-.revert-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--warn-line); background: var(--warn-soft); border-radius: var(--r-md); font-size: var(--fs-1); color: var(--fg); }
-.revert-bar[hidden] { display: none; }
 @media (pointer: coarse) { .cd-bar { height: 40px; } .cd-notice { min-height: 40px; } .cd-stay { height: 40px; } }
 
 /* Notes rail actions: copy first, tidy-up (clear) set apart. */

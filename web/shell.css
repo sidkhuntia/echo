@@ -113,48 +113,6 @@ button.branch #branch-name { min-width: 0; overflow: hidden; text-overflow: elli
 .btn.search kbd { border: 0; padding: 0; opacity: 1; font-size: var(--fs-1); color: var(--meta); }
 .tb-group { display: inline-flex; align-items: center; gap: var(--sp-0); margin: 0 2px; }
 
-/* Quiet change trace: thin, low contrast, subtle tint for current file (no amber outline box) */
-.trace {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 340px;
-  overflow: clip;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.trace.idle { display: none; }
-.t-staged { display: none; flex: none; font: var(--fs-1) var(--sans); color: var(--meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.t-staged b { color: var(--fg-2); font-weight: var(--fw-medium); }
-.t-strip { flex: 1; min-width: 0; height: var(--row-h); display: flex; align-items: stretch; gap: var(--sp-0); overflow: clip; }
-.tseg {
-  flex: 1 1 0;
-  min-width: 6px;
-  container-type: inline-size;
-  display: grid;
-  grid-template-rows: 1fr;
-  align-items: stretch;
-  padding: 0 2px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-out), opacity var(--dur-mid) var(--ease-out);
-}
-.tseg:hover { background: var(--hover); }
-.tseg.cur { background: var(--sel-bg); }
-.tseg.done:not(.cur) { opacity: .38; }
-.tks { position: relative; margin: 0 2px; }
-.tks::after { content: ""; position: absolute; left: 0; right: 0; top: 64%; height: 1px; background: var(--border-2); }
-.tks i { position: absolute; top: 0; bottom: 0; width: 6px; margin-left: -3px; }
-.tks .a, .tks .d { position: absolute; left: 2px; right: 2px; }
-.tks .a { bottom: 36%; background: var(--add); border-radius: 1px 1px 0 0; opacity: .5; transition: opacity var(--dur-fast) var(--ease-out); }
-.tks .d { top: 64%; background: var(--del); border-radius: 0 0 1px 1px; opacity: .55; transition: opacity var(--dur-fast) var(--ease-out); }
-.tks i:hover .a, .tks i:hover .d, .tseg.cur .a, .tseg.cur .d { opacity: .85; }
-.tks i.cur .a { background: var(--accent); opacity: 1; }
-.tks i.cur .a[style*="height:0"] { height: 4px !important; }
-.tl { display: none; }
 
 
 /* ---------- popovers & menus (8px padding, 28px items, hairline border, single elevation) ---------- */
@@ -196,37 +154,6 @@ button.branch #branch-name { min-width: 0; overflow: hidden; text-overflow: elli
 .th.sel, .th.on.sel { background: var(--sel-bg); color: var(--fg); }
 .th .ok { width: 14px; color: var(--accent); flex: none; }
 .th small { margin-left: auto; color: var(--meta); font-size: var(--fs-1); }
-.swatch { display: inline-flex; border-radius: var(--r-sm); overflow: hidden; border: 1px solid var(--border); flex: none; }
-.swatch i { width: 9px; height: 16px; }
-
-/* repository switcher */
-.repo-pop { left: var(--sp-3); right: auto; width: 380px; }
-.rp-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); }
-.rp-main { display: flex; flex-direction: column; min-width: 0; }
-.rp-row .nm, .rp-row .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-row .path { font: var(--fs-1) var(--sans); color: var(--meta); }
-.rp-row .nm { display: flex; align-items: baseline; gap: var(--sp-2); }
-.rp-row .nm b { font-weight: 500; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-row .meta { color: var(--meta); font: var(--fs-1) var(--sans); overflow: hidden; text-overflow: ellipsis; min-width: 6ch; max-width: 45%; }
-.rp-n { font: 500 var(--fs-1) var(--sans); color: var(--meta); }
-.rp-row .port { font: var(--fs-1) var(--sans); color: var(--meta); }
-.rp-end { display: flex; align-items: center; gap: var(--sp-2); }
-.rp-stop { font-size: var(--fs-1); height: var(--h-sm); padding: 0 var(--sp-2); color: var(--muted); background: none; border: 1px solid var(--border-2); border-radius: var(--r-sm); cursor: pointer; transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
-.rp-row .rp-stop { visibility: hidden; }
-.rp-row.sel .rp-stop, .rp-row:hover .rp-stop { visibility: visible; }
-.rp-stop:hover { color: var(--del); border-color: var(--del); }
-.rp-h { margin: var(--sp-2) var(--sp-2) 2px; }
-.rp-h:first-child { margin-top: 2px; }
-.rp-gh { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
-.rp-gh .port { font: var(--fs-1) var(--sans); color: var(--meta); font-weight: 400; }
-.repo-stop { margin-top: var(--sp-2); }
-.repo-stop .btn { width: 100%; }
-.repo-foot { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-2) 2px; border-top: 1px solid var(--border); font-size: var(--fs-1); color: var(--meta); line-height: 1.6; }
-.repo-foot code { font: var(--fs-1) var(--mono); color: var(--fg-2); }
-.repo-foot kbd { padding: 0 var(--sp-1); }
-.repo-foot .faint { display: block; margin-top: var(--sp-1); }
-.repo-foot #repo-home { display: none; text-decoration: none; }
-.repo-pop.in-ws .repo-foot #repo-home { display: flex; width: max-content; margin: 0 0 var(--sp-2); }
 
 /* branch popover: a layer (overlay.js) with the remote state on top of a filterable list */
 .modal.pop-layer { display: block; padding: 0; background: transparent; backdrop-filter: none; animation: none; }
@@ -357,15 +284,17 @@ body.resizing { cursor: col-resize; user-select: none; }
 .rail-switch button, .insp-switch button {
   position: relative;
   height: auto;
-  padding: 0;
-  border-radius: 0;
+  /* The padding is cancelled by the margin, so the text keeps its place; it gives the focus ring room around it. */
+  padding: 0 var(--sp-1);
+  margin-inline: calc(-1 * var(--sp-1));
+  border-radius: var(--r-sm);
   font-size: var(--fs-1);
   font-weight: var(--fw-regular);
   color: var(--muted);
 }
 .rail-switch button:hover, .insp-switch button:hover { background: transparent; color: var(--fg); }
 .rail-switch button.on, .insp-switch button.on { background: transparent; color: var(--fg); font-weight: var(--fw-medium); }
-.rail-switch button.on::after, .insp-switch button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--fg); }
+.rail-switch button.on::after, .insp-switch button.on::after { content: ""; position: absolute; left: var(--sp-1); right: var(--sp-1); bottom: -1px; height: 2px; border-radius: 1px; background: var(--fg); }
 .rail-switch button.ico { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .rail-switch button.ico .i { width: 15px; height: 15px; }
 .rail-switch button.ico-first { margin-left: auto; }
@@ -375,7 +304,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---------- review surface & contextual toolbar ---------- */
 .review { background: var(--canvas); container: review / inline-size; }
-@container review (max-width: 920px) { #diff-summary, #stage-count { display: none; } }
+@container review (max-width: 920px) { #diff-summary { display: none; } }
 @container review (max-width: 720px) { .toolbar .toggle { display: none; } }
 
 .toolbar {

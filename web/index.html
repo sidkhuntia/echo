@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">
 <title>echo — a proof desk for code written by coding agents</title>
 <meta name="description" content="echo is a local-first proof desk for macOS: review diffs, commits, blame, and branches of the git repository in your own folder, with no account and no network.">
 <meta name="color-scheme" content="light dark">
@@ -29,7 +29,7 @@
 <header class="titlebar">
   <div class="crumbs">
     <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" class="m-bg"/><path d="M11 16h9.5a4.8 4.8 0 1 0-1.3 3.4" class="m-e"/><path d="M24.5 11.5a7.5 7.5 0 0 1 0 9" class="m-w"/></svg></div>
-    <button id="repo" class="repo" title="Switch repository (⌘⇧O)"><span id="repo-name"></span><svg class="i" viewBox="0 0 16 16"><path d="M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3"/></svg></button>
+    <button id="repo" class="repo" title="Switch repository (⌘⇧O)" aria-haspopup="dialog" aria-expanded="false"><span id="repo-name"></span><svg class="i" viewBox="0 0 16 16"><path d="M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3"/></svg></button>
     <span class="sep">/</span>
     <button id="branch" class="branch" title="Branch and remote: switch, fetch, pull, push" aria-haspopup="dialog" aria-expanded="false"><svg class="i br-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/></svg><span id="branch-name">—</span></button>
   </div>
@@ -74,7 +74,6 @@
       </div>
       <button id="tree-collapse" class="btn icon" title="Collapse all folders" aria-label="Collapse all folders" hidden></button>
       <button id="search-contents" class="btn icon" title="Search inside files for this text (⌘⇧F)" aria-label="Search in files"><svg class="i" viewBox="0 0 16 16"><path d="M3 2.5h6l3 3v8H3z"/><path d="M9 2.5v3h3"/><circle cx="7" cy="9.5" r="1.6"/><path d="m8.2 10.7 1.3 1.3"/></svg></button>
-      <button id="refresh" class="btn icon" title="Refresh">↻</button>
     </div>
     <div id="filter-note" class="filter-note" aria-live="polite" hidden></div>
     <div id="qwrap" class="qwrap">
@@ -98,10 +97,6 @@
       <div class="btn-split">
         <button id="commit" class="btn primary grow"><span id="commit-label">Commit</span> <kbd>⌘↵</kbd></button>
         <button id="commit-more" class="btn primary caret" title="More ways to commit" aria-label="More ways to commit" aria-haspopup="menu" aria-expanded="false"><svg class="i" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button>
-      </div>
-      <div id="revert-bar" class="revert-bar" hidden>
-        <span>A revert stopped on conflicts. Fix and stage the files, then continue.</span>
-        <span class="btn-split"><button class="btn sm" data-revert="revert:continue">Continue</button><button class="btn sm" data-revert="revert:abort">Abort</button></span>
       </div>
     </section>
     <div id="files-pane" class="files-pane" hidden>
@@ -426,8 +421,8 @@
       </section>
       <section class="set-sec" data-pane="layout" hidden>
         <h4>Layout</h4>
-        <div class="set-row"><span class="set-text"><b>Git panel</b><small>A drawer opens over the review and leaves it full width. Pinned keeps it open beside the review.</small></span>
-          <span class="seg" role="group" aria-label="Git panel"><button data-set="gitPinned" data-val="0">Drawer</button><button data-set="gitPinned" data-val="1">Pinned</button></span></div>
+        <div class="set-row"><span class="set-text"><b>Git panel</b><small>The panel docks beside the review while the review keeps 760px, and floats over it when there is less room. Keep docked lowers that to 480px.</small></span>
+          <span class="seg" role="group" aria-label="Git panel"><button data-set="gitPinned" data-val="0">Automatic</button><button data-set="gitPinned" data-val="1">Keep docked</button></span></div>
         <div class="set-row"><span class="set-text"><b>Panel sides</b><small>Swap puts the file sidebar on the right and the Git panel on the left.</small></span>
           <span class="seg" role="group" aria-label="Panel sides"><button data-set="swapPanels" data-val="0">Sidebar left</button><button data-set="swapPanels" data-val="1">Sidebar right</button></span></div>
         <div class="set-row"><span class="set-text"><b>Git rail</b><small>A thin strip of Commit, History, and Branches buttons beside the review. Without it, open Git from the title bar or with <kbd>⌘J</kbd>.</small></span>

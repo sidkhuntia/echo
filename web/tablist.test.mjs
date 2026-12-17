@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nextTab } from './tablist.js'
+import { nextTab, onChange } from './tablist.js'
 
 test('horizontal lists use left and right and wrap', () => {
   assert.equal(nextTab('ArrowRight', 0, 3), 1)
@@ -18,4 +18,12 @@ test('Home and End jump to the ends, other keys are ignored', () => {
   assert.equal(nextTab('End', 1, 5), 4)
   assert.equal(nextTab('a', 1, 5), -1)
   assert.equal(nextTab('ArrowRight', 0, 0), -1)
+})
+test('onChange reports only a change of the .on marker', () => {
+  assert.equal(onChange('on', ''), false)
+  assert.equal(onChange('', 'on'), true)
+  assert.equal(onChange('x on', 'x'), false)
+  assert.equal(onChange('active', ''), null)
+  assert.equal(onChange('on x', 'x on'), null)
+  assert.equal(onChange(null, 'icon'), null)
 })

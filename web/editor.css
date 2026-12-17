@@ -80,9 +80,6 @@
 .conflict-bar { gap: var(--sp-2); flex-wrap: wrap; }
 .conflict-bar .cf-warn { color: var(--warn); font-size: var(--fs-1); }
 .conflict-bar .mono { font-family: var(--mono); }
-.op-bar { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); margin: 0 var(--sp-2) var(--sp-2); border: 1px solid var(--warn-line); background: var(--warn-soft); border-radius: var(--r-md); font-size: var(--fs-1); flex-wrap: wrap; }
-.op-bar b { color: var(--fg); }
-.op-bar .grow { flex: 1; min-width: 40px; }
 
 /* ---------- stage & editor ---------- */
 .stage { position: relative; flex: 1; min-height: 0; container: stage / inline-size; }

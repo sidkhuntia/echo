@@ -16,6 +16,14 @@ export function nextTab(key, i, n, vertical = false) {
   return -1
 }
 
+// Did a class change add or remove the `.on` marker? Returns the new state, or null when `.on` did not change.
+// The app flips `.on` alone on most tab lists, so a removed marker must clear aria-selected too (it used to stay "true"
+// forever, leaving every visited tab with the selected look).
+export function onChange(oldClass, newClass) {
+  const had = /(^|\s)on(\s|$)/.test(oldClass || ''), has = /(^|\s)on(\s|$)/.test(newClass || '')
+  return had === has ? null : has
+}
+
 export const isSelected = tab => tab.getAttribute('aria-selected') === 'true' || tab.classList.contains('on')
 const usable = tab => !tab.disabled && !tab.hidden && !tab.closest('[hidden]')
 const tabsOf = list => [...list.querySelectorAll('[role="tab"]')].filter(t => t.closest('[role="tablist"]') === list)
@@ -62,12 +70,16 @@ export function initTablists() {
     const dirty = new Set()
     for (const m of ms) {
       const t = m.target
+      if (m.attributeName === 'class' && t.getAttribute?.('role') === 'tab') {
+        const on = onChange(m.oldValue, t.getAttribute('class'))
+        if (on !== null && t.getAttribute('aria-selected') !== String(on)) t.setAttribute('aria-selected', String(on))
+      }
       if (t.getAttribute?.('role') === 'tab') { const l = t.closest('[role="tablist"]'); if (l) dirty.add(l) }
       else if (m.attributeName === 'hidden') for (const l of t.querySelectorAll?.('[role="tablist"]') || []) dirty.add(l) // a panel or dialog that holds tab lists appeared
     }
     for (const l of dirty) roving(l, l.contains(document.activeElement) && document.activeElement.getAttribute('role') === 'tab' && isSelected(document.activeElement) ? document.activeElement : null)
   })
-  watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'aria-selected', 'hidden', 'disabled'] })
+  watch.observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'aria-selected', 'hidden', 'disabled'] })
   // Tab lists built later (dialogs) get their roving stop when they appear.
   const late = new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) syncTablists(n) })
   late.observe(document.body, { childList: true })

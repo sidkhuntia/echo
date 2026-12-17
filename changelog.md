@@ -13,7 +13,7 @@
   - Hunk headers read "2/3 · lines 30–45 · applyDiscount()", with a Staged chip on staged hunks. The current hunk has a soft accent background. Hunk actions are always visible (dimmer until current, hovered or focused) and show their keys.
   - `s`, `u` and `d` stage, unstage and discard the current hunk and move to the next hunk that can still be acted on; focus stays in the diff after any action and after a note is saved or cancelled. `e` expands context around the current hunk; `o` (or double-click) opens it in the editor at its first changed line. `c` notes the hunk. A file with no hunks (binary, rename) is staged whole by `s` / `u`.
   - A partly staged file is fully workable in All changes: its staged hunks (Unstage) come first, then the unstaged ones (Stage, Discard), under "Staged · n hunks" / "Unstaged · n hunks".
-  - "↕ 38 unchanged lines" rows between hunks and at the ends of a file offer Expand 20 ↑ / 20 ↓ / Show all; ⋯ › Expand all context does every file.
+  - "↕ 38 unchanged lines" rows between hunks and at the ends of a file offer Expand 20 ↑ / 20 ↓ / Show all; ⋯ › Expand all context does every file. Expanded lines stay through refreshes until that file's diff changes.
   - Picking lines shows a checkbox in the gutter on hover and a bar "3 lines · Stage · Discard · Note · Esc"; Esc clears the pick.
   - The toolbar is regrouped (scope and summary with "2 of 9 staged" · filter · Hunks/Files and layout · previous/next file, collapse all · a View options menu with real checkbox and radio items). The diff always stacks at 700 px and below, and the toolbar fits 390 px.
   - The change trace left the title bar. It is now a 20 px change map under the review toolbar (View options › Change map, on by default), one Tab stop where ←/→/Home/End move between ticks and Enter jumps; each tick is labelled like "src/api/cart.ts, hunk 2 of 3".
@@ -35,7 +35,7 @@
   - Editor font sizes start at 13 px; a saved 11 or 12 is raised to 13.
 - **Log and history.**
   - The Log is a table with a sticky header (Graph, Subject, Hash, Author, Date), at most two ref chips plus "+n", and a subject that keeps a minimum width. Graph lanes use neutral colours; past 16 lanes the extras converge on a dashed gutter.
-  - Commit details group Cherry-pick, New branch… and Copy first, and Revert, Reset… and Rebase from here… in a quieter "Rewrites history" group. Rebase from here… and Reset… are disabled with the reason when they cannot succeed. Mixed and hard reset list the commits they undo and how many are already pushed; rebase says how many commits it rewrites and how many are on a remote, and refusals appear inside the dialog.
+  - Commit details group Cherry-pick, New branch… and Copy first, and Revert, Reset… and Rebase from here… in a quieter "Rewrites history" group. Rebase from here… and Reset… are disabled with the reason when they cannot succeed (Rebase shows "Checking…" until it knows). Mixed and hard reset list the commits they undo and how many are already pushed; rebase says how many commits it rewrites and how many are on a remote, and refusals appear inside the dialog.
   - Log filters: Clear filters clears every filter, the summary names the active ones ("Author: Ada · 6 commits") and the Filters badge counts them all. On phones the bar is one row.
   - Scoped review names what you are looking at ("Commit 9208b4c · Changelog entry 6", "main…feature/checkout"); × and Esc go back to where you came from.
   - The Git panel's Sync, stash, remotes, worktrees and reflog rows no longer overlap; less-used actions are in ⋯ menus and remote URLs are visible. The Branches rail keeps its ⋯ visible, marks the current branch and keeps both ends of long names. Compare says "fully contained" for a merged branch and has a swap button.
@@ -43,7 +43,7 @@
   - One command list drives the palette, the ⋯ menu and the keyboard shortcuts sheet, so they cannot disagree. New commands include Stage / Unstage / Discard hunk, Add note on hunk, Expand context around hunk, Open hunk in editor, Go to commit…, Toggle split diff and Copy notes for agent.
   - The palette has a Files / Commands token instead of a typed `>` (Backspace on an empty box goes back; `⌘⇧P` opens in Commands). Files match the name first, then the whole path, with changed and recent files ranked higher. A plain word such as "stage" also finds commands. Empty results say so and how to search commands; "N more files" replaces a silent cut-off.
   - The keyboard shortcuts sheet is generated from the command list: grouped, searchable, two columns.
-  - Settings can be searched across every pane; the Editor pane is split into Display, Typing, Saving and Tools. The ⋯ menu is grouped (View, Go, Git) with "Stop all echo processes…" last.
+  - Settings can be searched across every pane (Esc clears the search first); the Editor pane is split into Display, Typing, Saving and Tools. The ⋯ menu is grouped (View, Go, Git) with "Stop all echo processes…" last.
   - The repository switcher always lists the current repository, has one heading per group, says "3 changed" or "Clean", and shows Stop on hover or with Delete. It and the theme picker are proper overlays now.
 - **Notifications and dialogs.**
   - Results appear as toasts at the bottom right (full width on phones). Success and info go after 4 seconds, held while hovered; errors stay until dismissed and show Git's output with Copy details. Identical toasts within 2 seconds merge. Staging, unstaging and discarding only speak up when they fail. Git results use plain words ("Committed 0a35a93 on main", "Nothing to push", "No remotes to fetch").
@@ -56,6 +56,7 @@
   - Three font weights (400, 500, 600) and a brisker 140 ms hover.
   - The Commit button and dialog primaries use each theme's own palette instead of echo ink's near-white in every theme. Syntax keywords in echo ink and paper are a muted violet, apart from the blue used for focus.
   - Faint text (disclosure chevrons, separators) meets 3:1 contrast in all 32 themes. Text fields and the main panes show the same focus ring as buttons.
+- **Phones.** The page can no longer get stuck zoomed out after a moment of overflow, which left blank strips under the status bar.
 - **Keys that changed.** `e` now expands context (it used to open the editor; that is `o`). `d` discards the current hunk. Esc closes a floating Git panel first, then leaves a scoped review.
 
 - **Watrian hardening pass.**

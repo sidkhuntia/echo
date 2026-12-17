@@ -127,6 +127,8 @@ function root() {
 // Input modality: whether the last thing the user did was press a key. Menus open with focus on the first
 // item after a key, and on the menu itself after a pointer.
 let byKeyboard = false
+// Was the last input a key press? Callers that move focus on their own use it to show or skip the focus ring.
+export const lastInputWasKey = () => byKeyboard
 
 export function visibleFocusables(scope) {
   return [...scope.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && !el.hidden && !el.closest('[hidden], [inert]') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')

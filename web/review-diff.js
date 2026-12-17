@@ -130,6 +130,19 @@ export function expandGap(f, k, dir, want, full) {
 }
 export { CHUNK }
 
+// A short fingerprint of a file's diff as git gave it: path, each hunk's side and header, and every line. Taken
+// before any expansion, so it says whether a re-read brought the same diff back (expansions are then re-applied).
+export function fileSig(f) {
+  let h = 2166136261
+  const mix = s => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) } }
+  mix(f.path); mix('\u0001' + (f.renamedFrom || ''))
+  for (const hk of f.hunks) {
+    mix('\u0002' + (hk.side || '') + (hk.src?.scope || '') + hk.range)
+    for (const l of hk.lines) mix(l.t[0] + l.text + '\n')
+  }
+  return (h >>> 0).toString(36) + ':' + f.hunks.length
+}
+
 // ---------- landing after an action ----------
 // Before a hunk is staged, unstaged or discarded, remember what it was: which side's hunks the review should
 // walk on, and how many of those come before it in its file.

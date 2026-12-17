@@ -2,12 +2,9 @@
 /* ---------- responsive widths ---------- */
 @media (max-width: 1120px) {
   .tabs { min-width: 90px; }
-  .t-staged { display: none; }
-  .trace { max-width: 220px; }
 }
 @media (max-width: 900px) {
   .titlebar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--sp-2); padding: 0 var(--sp-2); }
-  .trace { display: none; }
   .branch { max-width: 130px; }
 }
 @media (max-width: 820px) {
@@ -32,7 +29,7 @@
   .menu-item, .th { min-height: 40px; }
   .tab { height: var(--h-md); }
   .tab .x { width: 32px; height: 32px; }
-  .srow, .rp-stop, .ws-home { height: 40px; }
+  .srow, .ws-home { height: 40px; }
   .seg button, .rail-switch button, .insp-switch button { min-width: var(--h-sm); min-height: var(--h-sm); }
   .rail-switch, .insp-switch { gap: var(--sp-2); }
   .titlebar { height: var(--bar-h); }
@@ -104,7 +101,6 @@
   .titlebar .repo { min-width: 0; max-width: 108px; padding: 0 var(--sp-1); }
   .titlebar .sep { display: none; }
   .titlebar .tb-end { justify-content: flex-end; }
-  .titlebar .trace { display: none; }
   .titlebar #search-open { display: none; }
   .titlebar .tb-group { border: 0; margin: 0; gap: var(--sp-0); }
   .titlebar .tb-group .btn + .btn { border-left: 0; }
@@ -139,11 +135,6 @@
   #tree { --tree-row: 40px; }
 }
 .lrow .graph { height: 100%; }
-.swatch i:nth-child(1) { background: var(--surface); }
-.swatch i:nth-child(2) { background: var(--fg); }
-.swatch i:nth-child(3) { background: var(--accent); }
-.swatch i:nth-child(4) { background: var(--add); }
-.swatch i:nth-child(5) { background: var(--del); }
 
 /* Desktop/tablet review toolbar: keep everything on one compact row, collapsing filter behind icon when narrow. */
 .diff-tools { display: contents; }

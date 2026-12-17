@@ -3,7 +3,6 @@
 .inspector .pane-head { gap: var(--sp-2); }
 .inspector .pane-head .dim { margin-left: auto; align-self: center; font-size: var(--fs-1); }
 .inspector .pane-head .btn { align-self: center; }
-.desk.pinned #git-close { display: none; }
 #staged-count { display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: var(--fs-1); color: var(--meta); }
 .insp { flex: 1; overflow: auto; }
 .no-git-repo .insp { opacity: .4; pointer-events: none; }
@@ -101,6 +100,7 @@
 .c-acts .btn[disabled] { opacity: .45; cursor: default; }
 .c-actgroup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .c-acts .rewrite .btn { color: var(--meta); }
+.c-acts .rewrite .btn:first-of-type { margin-left: calc(-1 * var(--sp-2)); } /* quiet buttons: line the first one's text up with the label above */
 .c-acts .rewrite .btn:hover:not([disabled]) { color: var(--fg); }
 .c-acts .c-why { color: var(--meta); }
 .c-subject .chip { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -156,6 +156,10 @@
 .lrow .graph { display: block; }
 .lrow:hover, .lrow.ctx-open { background: var(--hover); }
 .lrow.sel { background: var(--sel-bg); color: var(--fg); }
+/* The list is one tab stop and the selected row is its active descendant: ring that row, not the whole table. With
+   no selected row the list keeps the base outline. */
+.log-rows:focus-visible:has(.lrow.sel) { outline: 0; }
+.log-rows:focus-visible .lrow.sel { box-shadow: inset 0 0 0 2px var(--accent); }
 .lsub { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; overflow: hidden; }
 .lsub .chip { flex: 0 1 auto; min-width: 0; max-width: 11em; overflow: hidden; text-overflow: ellipsis; }
 .lsub .chip.more { flex: none; color: var(--meta); background: var(--sel-bg); cursor: default; }
