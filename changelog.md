@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1 (2026-12-17)
+
+- Source builds need Go 1.26.12 or newer (was 1.26.9). The 0.14.0 tag never published: CI's vulnerability scan on the Go minimum reported five standard-library issues (`net/http`, `crypto/x509`) fixed in Go 1.26.12. Release binaries are still built with Go 1.27.5. Everything else is the 0.14.0 below.
+
 ## 0.14.0 (2026-12-17)
 
 - **The title bar is for finding your place.** It holds the logo, repository, branch, Review / Editor / Log, ⌘K, the sidebar and Git panel toggles and ⋯. Fetch, Pull, Push, Sync, Publish, ahead/behind, the copy-branch button and "n/m staged" moved out of it; nothing was removed from the app.
