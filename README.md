@@ -59,8 +59,8 @@ echo-desk update             # install the latest release
 
 ## The review loop
 
-1. An agent changes files. echo shows them as they change: the **Review** is one scrolling diff with a trace of every file and hunk in the title bar.
-2. Go hunk by hunk (`j`/`k`). leave a **note** (`c`, or click the sign column of a line), **stage a hunk or just some of its lines** (click line numbers to pick lines, `c` then notes exactly those), or **discard** a hunk. Changed words are marked inside changed lines. Notes can also go on a whole file (a to-do, from its header), or on lines you select in the editor (**Note**, `⌘⌥M`); a dot in the editor gutter shows where they are. Notes describe your working tree, so they are written on All changes or Unstaged, not on a commit.
+1. An agent changes files. echo shows them as they change: the **Review** is one scrolling diff with a change map of every file and hunk under its toolbar.
+2. Go hunk by hunk (`j`/`k`). leave a **note** (`c`, or click the sign column of a line), **stage a hunk or just some of its lines** (pick lines in the gutter, `c` then notes exactly those), or **discard** a hunk. Changed words are marked inside changed lines. Notes can also go on a whole file (a to-do, from its header), or on lines you select in the editor (**Note**, `⌘⌥M`); a dot in the editor gutter shows where they are. Notes describe your working tree, so they are written on All changes or Unstaged, not on a commit.
 3. **Notes → Copy for agent** puts every open note on the clipboard with its file, line and the code you were looking at, wrapped in instructions that tell the agent to change only what each note asks, answer questions instead of guessing, and leave staging and commits to you. **Copy notes** gives just the list.
 4. Commit what you accept. Anything you discard is snapshotted first; **⌘⇧P** → *Restore the last discard* brings the last one back.
 
@@ -68,7 +68,7 @@ echo-desk update             # install the latest release
 
 ## Git
 
-Stage, unstage and discard by file, hunk or line · commit, amend (or amend keeping the message), undo the last commit, a message length meter and your `commit.template` · merge (fast-forward, `--no-ff` or squash), rebase, **interactive rebase** (reorder, squash, fixup, reword, drop), cherry-pick, revert · a bar for any merge, rebase, cherry-pick or revert in progress with Continue, Skip and Abort · **conflict resolution** (accept current, incoming or both per conflict, or take a whole file's side) · branches (create, rename, delete with a list of what a force delete would lose, delete on the remote), stash (selected files, show, branch, pop), reset soft, mixed or hard · fetch, pull (fast-forward only, rebase or merge), push (tags, set upstream, force with or without lease), publish · remotes, worktrees, submodules, reflog and a PR-style **Compare** in the Git panel's Tools tab · Log filters (message, author, path, dates, merges), a right-click menu on every commit, and files restored from any commit.
+Stage, unstage and discard by file, hunk or line · commit, amend (or amend keeping the message), undo the last commit, a message length meter and your `commit.template` · merge (fast-forward, `--no-ff` or squash), rebase, **interactive rebase** (reorder, squash, fixup, reword, drop), cherry-pick, revert · a banner for any merge, rebase, cherry-pick or revert in progress, naming the step, with Continue, Skip and Abort · **conflict resolution** (accept current, incoming or both per conflict, or take a whole file's side) · branches (create, rename, delete with a list of what a force delete would lose, delete on the remote), stash (selected files, show, branch, pop), reset soft, mixed or hard · fetch, pull (fast-forward only, rebase or merge), push (tags, set upstream, force with or without lease), publish · remotes, worktrees, submodules, reflog and a PR-style **Compare** in the Git panel's Tools tab · Log filters (message, author, path, dates, merges), a right-click menu on every commit, and files restored from any commit.
 
 ## Editor
 
@@ -92,8 +92,9 @@ Use F12 or ⌘-click to jump to a definition and Control-minus to go back. Basic
 | `↑` `↓` `↵` | Move and open in lists: History, the file tree, Changes, search results, branches and notes (`→`/`←` fold and unfold folders in the tree) |
 | `c` | Note on the hunk (or the lines you picked) |
 | `⌘⌥M` | Note on the selected lines in the editor |
-| `s` `u` | Stage (and move on) / unstage the file |
-| `e` `o` | Edit at the hunk / open the file |
+| `s` `u` `d` | Stage / unstage / discard the current hunk, then move to the next |
+| `e` `o` | More context around the hunk / open the hunk in the editor |
+| `Space` | Stage or unstage the focused row in Changes |
 | `⌘F` `⌘⌥F` `⌘⇧F` | Find · find and replace · search all files |
 | `⌘/` | Toggle comment |
 | `⌥↑` `⌥↓` (`⇧` copies) | Move line |
